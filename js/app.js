@@ -1,0 +1,324 @@
+// app.js — 主程式：畫面切換、表單、海報牆、排行與回顧、設定
+
+import * as db from './db.js';
+import { initIntro, showIntro, resetIntro } from './intro.js';
+import { exportBackup, importBackup } from './backup.js';
+
+// ---------- 小工具 ----------
+const $ = id => document.getElementById(id);
+// 使用者輸入的文字一律先跳脫，避免被當成 HTML 執行（防 XSS）
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const fmt = n => Number(n || 0).toFixed(1);
+const newId = () => (crypto.randomUUID ? crypto.randomUUID() : 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+const splitGenres = s => [...new Set(String(s || '').split(/[、,，/／\s]+/).map(x => x.trim()).filter(Boolean))].slice(0, 6);
+const genresOf = m => (Array.isArray(m.genres) ? m.genres : []);
+
+// ---------- 狀態 ----------
+const year = new Date().getFullYear(); // 目前固定顯示今年
+let movies = [];                         // 所有電影紀錄
+const posterURLs = new Map();            // 電影 id → 海報的暫時網址（object URL）
+let editId = null;                       // 正在編輯哪一筆；null 代表新增
+let openId = null;                       // 詳細資料視窗開著的是哪一筆
+let pendingFile = null;                  // 使用者剛選、還沒存的海報檔
+
+// 沒有海報時，依片名產生固定的漸層色塊
+const HUES = [20, 340, 280, 210, 160, 300, 0, 250];
+function placeholderStyle(m) {
+  let h = 0;
+  for (const c of m.title || '') h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const a = HUES[h % HUES.length];
+  return `background:linear-gradient(160deg,hsl(${a} 45% 26%),hsl(${(a + 40) % 360} 50% 9%))`;
+}
+const posterURL = m => posterURLs.get(m.id) || '';
+function thumb(m) {
+  const u = posterURL(m);
+  return `<span class="th" style="${u ? `background-image:url('${u}')` : placeholderStyle(m)}">${u ? '' : esc(m.title)}</span>`;
+}
+
+// ---------- 載入資料 ----------
+async function loadAll() {
+  movies = await db.getAllMovies();
+  for (const url of posterURLs.values()) URL.revokeObjectURL(url);
+  posterURLs.clear();
+  for (const m of movies) {
+    if (!m.hasPoster) continue;
+    const blob = await db.getPoster(m.id);
+    if (blob) posterURLs.set(m.id, URL.createObjectURL(blob));
+  }
+}
+
+// ---------- 畫面 ----------
+function render() {
+  const list = movies.filter(m => (m.date || '').startsWith(String(year)))
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const avg = list.length ? list.reduce((s, m) => s + (+m.rating || 0), 0) / list.length : 0;
+  const best = [...list].sort((a, b) => b.rating - a.rating)[0];
+
+  // 海報牆
+  $('stats').innerHTML = list.length
+    ? `<div><b>${list.length}</b>部電影</div><div><b>${fmt(avg)}</b>平均評分</div><div><b>${esc(best.title)}</b>最高分</div>` : '';
+  $('wall').innerHTML = list.length ? list.map(m => {
+    const u = posterURL(m);
+    return `<button class="post" data-id="${esc(m.id)}" aria-label="${esc(m.title)}">
+      ${u ? `<img src="${u}" alt="" loading="lazy">` : `<span class="ph" style="${placeholderStyle(m)}">${esc(m.title)}</span>`}
+      <span class="badge">${fmt(m.rating)}</span><span class="cap">${esc(m.title)}</span></button>`;
+  }).join('') : `<div class="empty" style="grid-column:1/-1">${year} 年還沒有紀錄。<br>寫下第一部電影，海報就會出現在這裡。<br><button class="btn" data-go="add">新增心得</button></div>`;
+
+  // 觀影日誌
+  $('log').innerHTML = list.length ? list.map(m => `<div class="item">${thumb(m)}<div class="tx">
+      <div class="t">${esc(m.title)}</div>
+      <div class="m">${esc(m.date)} · ${fmt(m.rating)} 分${m.director ? ' · ' + esc(m.director) : ''}</div>
+      ${genresOf(m).length ? `<div class="chips">${genresOf(m).map(g => `<span>${esc(g)}</span>`).join('')}</div>` : ''}
+      ${m.review ? `<div class="r">${esc(m.review)}</div>` : ''}
+    </div><button data-edit="${esc(m.id)}">編輯</button></div>`).join('') : `<p style="color:var(--dim)">還沒有紀錄。</p>`;
+
+  // 排名
+  const ranked = [...list].sort((a, b) => b.rating - a.rating || (b.date || '').localeCompare(a.date || ''));
+  $('rank').innerHTML = ranked.length ? ranked.map((m, i) => `<button class="rr" data-id="${esc(m.id)}">
+      <span class="n">${i + 1}</span>${thumb(m)}
+      <span><span style="font-weight:700">${esc(m.title)}</span><span class="d"> · ${esc(m.date)}</span>
+      <span class="bar"><i style="width:${(m.rating / 10 * 100).toFixed(0)}%"></i></span></span>
+      <span class="sc">${fmt(m.rating)}</span></button>`).join('') : `<div class="empty">${year} 年還沒有可以排名的電影。</div>`;
+
+  renderRecap(list, avg);
+}
+
+function renderRecap(list, avg) {
+  $('rvh').textContent = `${year} 年度回顧`;
+
+  // 題材統計：每個類型看了幾部、平均幾分
+  const g = {};
+  list.forEach(m => genresOf(m).forEach(x => { (g[x] ||= { n: 0, s: 0 }).n++; g[x].s += +m.rating || 0; }));
+  const sorted = Object.entries(g).sort((a, b) => b[1].n - a[1].n || b[1].s / b[1].n - a[1].s / a[1].n);
+  const max = sorted.length ? sorted[0][1].n : 1;
+  const untagged = list.filter(m => !genresOf(m).length).length;
+  $('genres').innerHTML = sorted.length
+    ? sorted.map(([k, v]) => `<div class="gr"><span>${esc(k)}</span><span class="track"><i style="width:${(v.n / max * 100).toFixed(0)}%"></i></span><span class="v">${v.n} 部 · ${fmt(v.s / v.n)}</span></div>`).join('')
+      + (untagged ? `<p class="hint" style="margin-top:10px">還有 ${untagged} 部沒有填類型，可以到「瀏覽紀錄」編輯補上。</p>` : '')
+    : `<p class="hint">還沒有類型資料。新增紀錄時填上類型（例如：科幻、冒險），這裡就會出現統計。</p>`;
+
+  // 每月觀影數量
+  const months = Array(12).fill(0);
+  list.forEach(m => { const k = +(m.date || '').slice(5, 7); if (k) months[k - 1]++; });
+  const mm = Math.max(1, ...months);
+  $('months').innerHTML = months.map((c, i) => `<div><em>${c || ''}</em><b style="height:${(c / mm * 100).toFixed(0)}%"></b>${i + 1}</div>`).join('');
+  const peak = months.indexOf(Math.max(...months));
+  $('mohint').textContent = list.length ? `看最多的是 ${peak + 1} 月，共 ${months[peak]} 部。` : '還沒有紀錄。';
+
+  $('rvstats').innerHTML = list.length
+    ? `<div><b>${list.length}</b>部電影</div><div><b>${fmt(avg)}</b>平均評分</div><div><b>${sorted[0] ? esc(sorted[0][0]) : '—'}</b>最愛題材</div>` : '';
+}
+
+// ---------- 分頁切換（網址 #wall、#stats… 會跟著變，重新整理也會停在同一頁）----------
+const VIEWS = ['wall', 'stats', 'set', 'add', 'log'];
+function show(v) {
+  document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
+  document.querySelectorAll('nav.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.v === v));
+  setFabMenu(false);
+  if (v === 'set') $('setmsg').textContent = '';
+  if (location.hash !== '#' + v) history.replaceState(null, '', '#' + v);
+  window.scrollTo(0, 0);
+}
+function setFabMenu(open) {
+  $('fabmenu').hidden = !open;
+  $('fab').setAttribute('aria-expanded', open);
+}
+
+document.querySelectorAll('nav.tabs button').forEach(b => b.addEventListener('click', () => show(b.dataset.v)));
+$('fab').addEventListener('click', e => { e.stopPropagation(); setFabMenu($('fabmenu').hidden); });
+document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-selected', x === b));
+  $('p-rank').hidden = b.dataset.p !== 'rank';
+  $('p-recap').hidden = b.dataset.p !== 'recap';
+}));
+addEventListener('hashchange', () => { const h = location.hash.slice(1); if (VIEWS.includes(h)) show(h); });
+
+// 用一個監聽器處理整頁的點擊（事件委派）
+document.addEventListener('click', e => {
+  if (!e.target.closest('#fabmenu,#fab')) setFabMenu(false);
+  const go = e.target.closest('[data-go]');
+  if (go) { if (go.dataset.go === 'add' && go.closest('#fabmenu')) resetForm(); show(go.dataset.go); return; }
+  const ed = e.target.closest('[data-edit]');
+  if (ed) { startEdit(ed.dataset.edit); return; }
+  const card = e.target.closest('.post,.rr');
+  if (card) openDetail(card.dataset.id);
+});
+
+// ---------- 表單：新增與編輯 ----------
+$('frate').addEventListener('input', e => { $('rout').textContent = fmt(e.target.value); });
+$('ffile').addEventListener('change', e => {
+  const f = e.target.files[0];
+  pendingFile = f || null;
+  $('prev').style.backgroundImage = f ? `url('${URL.createObjectURL(f)}')` : '';
+});
+
+function resetForm() {
+  editId = null; pendingFile = null;
+  $('form').reset();
+  $('fdate').value = today();
+  $('rout').textContent = '7.0';
+  $('prev').style.backgroundImage = '';
+  $('ftitle').textContent = '寫一筆觀影紀錄';
+  $('save').textContent = '儲存紀錄';
+  $('cancel').hidden = true;
+  $('msg').textContent = '';
+}
+$('cancel').addEventListener('click', () => { resetForm(); show('log'); });
+
+function startEdit(id) {
+  const m = movies.find(x => x.id === id);
+  if (!m) return;
+  editId = id; pendingFile = null; $('ffile').value = '';
+  $('fname').value = m.title;
+  $('fdate').value = m.date;
+  $('fyear').value = m.releaseYear || '';
+  $('fdir').value = m.director || '';
+  $('fgen').value = genresOf(m).join('、');
+  $('frate').value = m.rating; $('rout').textContent = fmt(m.rating);
+  $('frev').value = m.review || '';
+  const u = posterURL(m);
+  $('prev').style.backgroundImage = u ? `url('${u}')` : '';
+  $('ftitle').textContent = '編輯紀錄';
+  $('save').textContent = '更新紀錄';
+  $('cancel').hidden = false;
+  $('msg').textContent = '';
+  show('add');
+}
+
+// 把海報縮到寬 600px、轉成 JPEG，節省空間
+async function shrinkImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const scale = Math.min(1, 600 / img.width);
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width * scale);
+    c.height = Math.round(img.height * scale);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise(res => c.toBlob(res, 'image/jpeg', 0.85));
+  } finally { URL.revokeObjectURL(url); }
+}
+
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const title = $('fname').value.trim();
+  if (!title) { $('msg').textContent = '請填寫作品名稱'; return; }
+  const old = editId ? movies.find(x => x.id === editId) : null;
+  const movie = {
+    id: editId || newId(),
+    title,
+    date: $('fdate').value || today(),
+    rating: +$('frate').value,
+    review: $('frev').value.trim(),
+    releaseYear: $('fyear').value.trim(),
+    director: $('fdir').value.trim(),
+    genres: splitGenres($('fgen').value),
+    hasPoster: old ? !!old.hasPoster : false,
+    created: old ? old.created : Date.now(),
+    updated: Date.now(),
+  };
+  $('save').disabled = true;
+  $('msg').textContent = '儲存中…';
+  try {
+    if (pendingFile) {
+      await db.putPoster(movie.id, await shrinkImage(pendingFile));
+      movie.hasPoster = true;
+    }
+    await db.putMovie(movie);
+    const wasEdit = !!editId;
+    await loadAll();
+    render();
+    resetForm();
+    $('msg').textContent = wasEdit ? '已更新' : '已儲存，海報已放上牆';
+    setTimeout(() => { $('msg').textContent = ''; show('wall'); }, 900);
+  } catch (err) {
+    $('msg').textContent = '儲存失敗：' + (err && err.message || err);
+  } finally {
+    $('save').disabled = false;
+  }
+});
+
+// ---------- 詳細資料視窗 ----------
+const dlg = $('dlg');
+function openDetail(id) {
+  const m = movies.find(x => x.id === id);
+  if (!m) return;
+  openId = id;
+  const u = posterURL(m), pp = $('dpost');
+  pp.setAttribute('style', u ? `background-image:url('${u}')` : placeholderStyle(m));
+  pp.textContent = u ? '' : m.title;
+  $('dtitle').textContent = m.title;
+  $('ddate').textContent = '觀看於 ' + m.date + (m.releaseYear ? ' · ' + m.releaseYear + ' 年' : '') + (m.director ? ' · 導演 ' + m.director : '');
+  $('dgen').innerHTML = genresOf(m).map(g => `<span>${esc(g)}</span>`).join('');
+  $('dscore').textContent = fmt(m.rating) + ' / 10';
+  $('drev').textContent = m.review || '（沒有寫心得）';
+  $('confirm').hidden = true;
+  $('confirm').textContent = '確定要刪除這筆紀錄嗎？刪除後無法復原。';
+  $('ddel').textContent = '刪除';
+  dlg.showModal();
+}
+$('dclose').addEventListener('click', () => dlg.close());
+$('dedit').addEventListener('click', () => { dlg.close(); startEdit(openId); });
+$('ddel').addEventListener('click', async () => {
+  // 第一次按只顯示確認文字，第二次才真的刪除
+  if ($('confirm').hidden) { $('confirm').hidden = false; $('ddel').textContent = '確定刪除'; return; }
+  try {
+    await db.deleteMovie(openId);
+    await db.deletePoster(openId);
+    await loadAll();
+    dlg.close();
+    render();
+  } catch (err) {
+    $('confirm').textContent = '刪除失敗：' + (err && err.message || err);
+  }
+});
+
+// ---------- 設定 ----------
+$('exp').addEventListener('click', async () => {
+  $('exp').disabled = true;
+  $('setmsg').textContent = '正在整理備份（包含海報）…';
+  try {
+    const n = await exportBackup();
+    $('setmsg').textContent = `已匯出 ${n} 筆紀錄。`;
+  } catch (err) {
+    $('setmsg').textContent = '匯出失敗：' + (err && err.message || err);
+  } finally {
+    $('exp').disabled = false;
+  }
+});
+
+$('imp').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  $('setmsg').textContent = '讀取備份中…';
+  try {
+    const n = await importBackup(file, splitGenres, (i, total) => { $('setmsg').textContent = `匯入中… ${i}/${total}`; });
+    await loadAll();
+    render();
+    $('setmsg').textContent = `已匯入 ${n} 筆紀錄。`;
+  } catch (err) {
+    $('setmsg').textContent = '匯入失敗：' + (err && err.message || err);
+  } finally {
+    e.target.value = '';
+  }
+});
+
+$('reintro').addEventListener('click', () => { resetIntro(); showIntro(); });
+
+// ---------- 啟動 ----------
+async function start() {
+  initIntro();
+  resetForm();
+  const h = location.hash.slice(1);
+  if (VIEWS.includes(h)) show(h);
+  try {
+    await loadAll();
+    db.requestPersist();
+  } catch (err) {
+    $('note').textContent = '無法讀取資料：' + (err && err.message || err) + '（無痕模式可能無法儲存）';
+  }
+  render();
+}
+start();

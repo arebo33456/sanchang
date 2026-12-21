@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>散場以後</title>
+<meta name="description" content="個人觀影紀錄：一整年的電影海報牆、評分排行與年度回顧。">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="散場以後">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- ===== 開場說明 ===== -->
+<div id="intro" hidden>
+  <div class="box">
+    <svg class="ticket" viewBox="0 0 96 60" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true"><path d="M6 6H90V22a8 8 0 0 0 0 16V54H6V38a8 8 0 0 0 0-16Z"/><path d="M68 10V50" stroke-dasharray="3 4"/><path d="M36 17l3.5 7.2 7.9 1.1-5.7 5.6 1.3 7.9-7-3.7-7 3.7 1.3-7.9-5.7-5.6 7.9-1.1Z" fill="currentColor" stroke="none"/><path d="M76 22v16M82 22v16" stroke-width="2"/><path d="M18 46h36" stroke-width="2" opacity=".6"/></svg>
+    <h1>散場以後</h1>
+    <p class="tag">燈亮之後，把那部電影留下來。</p>
+    <ul>
+      <li><i>1</i><div><b>寫下每一場</b><span>記錄觀看日期、評分和心得，上傳海報。</span></div></li>
+      <li><i>2</i><div><b>一整年的海報牆</b><span>看過的電影會排成一面海報牆，還能依你的評分排出年度排行。</span></div></li>
+      <li><i>3</i><div><b>年底回顧</b><span>看看今年最常看哪種題材、哪個月看得最多。</span></div></li>
+    </ul>
+    <button class="btn big" id="enter">進入海報牆</button>
+  </div>
+</div>
+
+<!-- ===== 放映機過場 ===== -->
+<div id="proj" hidden aria-hidden="true">
+  <div class="beam"></div><div class="lamp"></div>
+  <div class="screen">
+    <div class="cross"></div><div class="sweep" id="sweep"></div><div class="ring"></div>
+    <div class="num" id="pnum"></div>
+    <div class="scr"></div><div class="scr" style="animation-delay:.3s"></div><div class="grain"></div>
+  </div>
+  <div class="flash"></div>
+  <button class="skip" id="pskip">略過</button>
+</div>
+
+<main class="wrap">
+
+<!-- ===== 海報牆 ===== -->
+<section id="v-wall" class="view on" aria-label="海報牆">
+  <div class="hero"><h1>散場以後</h1><p id="sub">今年看過的電影</p><p id="note"></p></div>
+  <div class="stats" id="stats"></div>
+  <div class="wall" id="wall"></div>
+</section>
+
+<!-- ===== 新增心得 ===== -->
+<section id="v-add" class="view" aria-label="新增心得">
+  <div class="rec">
+    <div class="vh"><button class="back" data-go="wall">← 返回</button></div>
+    <form id="form" autocomplete="off">
+      <h2 id="ftitle">寫一筆觀影紀錄</h2>
+      <label class="f">作品名稱<input type="text" id="fname" required maxlength="80" placeholder="例如：沙丘：第二部"></label>
+      <div class="row">
+        <label class="f">觀看日期<input type="date" id="fdate" required></label>
+        <label class="f">上映年份<input type="text" id="fyear" inputmode="numeric" maxlength="4" placeholder="2024"></label>
+      </div>
+      <div class="row">
+        <label class="f">導演<input type="text" id="fdir" maxlength="80"></label>
+        <label class="f">類型（用、分隔）<input type="text" id="fgen" maxlength="80" placeholder="科幻、冒險"></label>
+      </div>
+      <div class="f"><span>評分</span>
+        <div class="rate"><input type="range" id="frate" min="0.5" max="10" step="0.5" value="7" aria-label="評分"><output id="rout">7.0</output></div>
+      </div>
+      <label class="f">心得感想<textarea id="frev" maxlength="4000" placeholder="散場以後，你還記得什麼？"></textarea></label>
+      <div class="f"><span>海報</span>
+        <div class="pup"><div class="prev" id="prev"></div><input type="file" id="ffile" accept="image/*" aria-label="上傳海報"></div>
+      </div>
+      <div id="msg" role="status"></div>
+      <div class="acts">
+        <button class="btn" type="submit" id="save">儲存紀錄</button>
+        <button class="btn ghost" type="button" id="cancel" hidden>取消編輯</button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<!-- ===== 瀏覽紀錄 ===== -->
+<section id="v-log" class="view" aria-label="瀏覽紀錄">
+  <div class="rec">
+    <div class="vh"><button class="back" data-go="wall">← 返回</button><h2>觀影日誌</h2></div>
+    <div id="log"></div>
+  </div>
+</section>
+
+<!-- ===== 排行與回顧 ===== -->
+<section id="v-stats" class="view" aria-label="排行與回顧">
+  <div class="seg" role="tablist"><button data-p="rank" aria-selected="true">排名</button><button data-p="recap" aria-selected="false">回顧</button></div>
+  <div id="p-rank">
+    <h2 style="font-size:26px;margin-bottom:14px">我的評分排行</h2>
+    <div class="rk" id="rank"></div>
+  </div>
+  <div id="p-recap" hidden>
+    <h2 style="font-size:26px;margin-bottom:14px" id="rvh">年度回顧</h2>
+    <div class="stats" id="rvstats"></div>
+    <div class="rv">
+      <div class="panel">
+        <h3>最常看的題材</h3>
+        <p class="hint">一部電影可以有多個類型；右邊是部數和平均分。</p>
+        <div id="genres"></div>
+      </div>
+      <div class="panel">
+        <h3>每月觀影</h3>
+        <p class="hint" id="mohint"></p>
+        <div class="mo" id="months"></div>
+      </div>
+      <div class="panel top">
+        <h3>AI 年度觀影回顧</h3>
+        <p class="soon">即將推出：串接 AI 後，會根據你今年所有的評分和心得，寫一篇屬於你的年度回顧。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 設定 ===== -->
+<section id="v-set" class="view" aria-label="設定">
+  <div class="set">
+    <h2 style="font-size:26px">設定</h2>
+    <section>
+      <h4>匯出備份</h4>
+      <p>把所有紀錄（含海報和心得）存成一個 .json 檔，放在自己的電腦或雲端硬碟。</p>
+      <button class="btn" id="exp">匯出備份檔</button>
+    </section>
+    <section>
+      <h4>匯入備份</h4>
+      <p>選擇之前匯出的 .json 檔。相同的紀錄會以檔案內容為準，其他紀錄不受影響。</p>
+      <input type="file" id="imp" accept="application/json,.json" aria-label="選擇備份檔">
+    </section>
+    <section>
+      <h4>開場說明</h4>
+      <p>下次打開時再顯示一次開場畫面。</p>
+      <button class="btn ghost" id="reintro">重新顯示開場說明</button>
+    </section>
+    <div id="setmsg" role="status"></div>
+    <footer class="about">
+      <div class="ab-head">
+        <svg viewBox="0 0 96 60" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true"><path d="M6 6H90V22a8 8 0 0 0 0 16V54H6V38a8 8 0 0 0 0-16Z"/><path d="M68 10V50" stroke-dasharray="3 4"/><path d="M36 17l3.5 7.2 7.9 1.1-5.7 5.6 1.3 7.9-7-3.7-7 3.7 1.3-7.9-5.7-5.6 7.9-1.1Z" fill="currentColor" stroke="none"/></svg>
+        <div><b>散場以後</b><span>個人觀影紀錄 · 非商業用途</span></div>
+      </div>
+      <dl>
+        <div><dt>資料來源</dt><dd>片名、年份、導演、類型與心得皆由使用者自行輸入。</dd></div>
+        <div><dt>海報與著作權</dt><dd>海報由使用者自行上傳，僅供個人紀錄使用。電影名稱、海報與相關圖像的著作權屬於各電影公司及權利人所有。</dd></div>
+        <div><dt>資料儲存</dt><dd>所有紀錄只存在這台裝置的瀏覽器裡，不會上傳到任何伺服器。清除瀏覽器資料會一併刪除紀錄，請定期使用上方的「匯出備份」。</dd></div>
+      </dl>
+      <p class="fine">本網站與任何電影公司、片商或電影資料庫均無合作或授權關係。</p>
+    </footer>
+  </div>
+</section>
+
+</main>
+
+<!-- ===== 底部導覽與「＋」按鈕 ===== -->
+<nav class="tabs" role="tablist">
+  <button role="tab" data-v="wall" aria-selected="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="9" rx="1"/><rect x="3" y="15" width="7" height="6" rx="1"/><rect x="14" y="15" width="7" height="6" rx="1"/></svg>海報牆</button>
+  <button role="tab" data-v="stats" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 20V10M12 20V4M18 20v-7"/></svg>排行與回顧</button>
+  <button role="tab" data-v="set" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>設定</button>
+</nav>
+<div id="fabmenu" hidden>
+  <button data-go="log"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>瀏覽紀錄</button>
+  <button data-go="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg>新增心得</button>
+</div>
+<button id="fab" aria-label="新增或瀏覽紀錄" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+
+<!-- ===== 電影詳細資料 ===== -->
+<dialog id="dlg">
+  <div class="dl">
+    <div class="pp" id="dpost"></div>
+    <div>
+      <h3 id="dtitle"></h3>
+      <div class="m" id="ddate"></div>
+      <div class="chips" id="dgen"></div>
+      <div class="s" id="dscore"></div>
+      <div class="rvt" id="drev"></div>
+      <div id="confirm" hidden>確定要刪除這筆紀錄嗎？刪除後無法復原。</div>
+      <div class="acts" style="margin-top:10px">
+        <button class="btn ghost" id="dedit">編輯</button>
+        <button class="btn warn" id="ddel">刪除</button>
+        <button class="btn ghost" id="dclose">關閉</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
