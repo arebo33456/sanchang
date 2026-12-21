@@ -3,7 +3,7 @@
 // 海報會轉成 data URL（一串文字）放進每筆紀錄的 posterData 欄位，
 // 所以一個 .json 檔就包含全部資料。
 
-import { getAllMovies, getPoster, putMovie, putPoster } from './db.js';
+import { getAllMovies, getPoster, putMovie, putPoster } from './db.js?v=0.2.0';
 
 const pad = n => String(n).padStart(2, '0');
 
@@ -69,6 +69,8 @@ export async function importBackup(file, normalizeGenres, onProgress) {
       releaseYear: String(raw.releaseYear || '').slice(0, 4),
       director: String(raw.director || '').slice(0, 80),
       genres: normalizeGenres(Array.isArray(raw.genres) ? raw.genres.join('、') : raw.genres),
+      tmdbId: Number(raw.tmdbId) || null,
+      posterPath: typeof raw.posterPath === 'string' && /^\/[\w.-]+$/.test(raw.posterPath) ? raw.posterPath : '',
       hasPoster: false,
       created: Number(raw.created) || Date.now(),
       updated: Date.now(),

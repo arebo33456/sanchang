@@ -1,5 +1,7 @@
 # 散場以後 🎟️
 
+目前版本：**v0.2.0**（版本紀錄見 [CHANGELOG.md](CHANGELOG.md)）
+
 個人觀影紀錄網站：把一整年看過的電影排成一面海報牆，記錄觀看日期、評分和心得，並依評分排行、統計最常看的題材。
 
 全黑底、橘色重點色的電影院風格，開場有放映機倒數過場。可以在手機上「加入主畫面」，像 App 一樣使用。
@@ -7,7 +9,7 @@
 ## 功能
 
 - **海報牆**：今年看過的電影以海報網格呈現，角落顯示評分
-- **新增心得／瀏覽紀錄**：右下角「＋」按鈕，記錄日期、片名、上映年份、導演、類型、評分（0.5–10）、心得與海報
+- **新增心得／瀏覽紀錄**：右下角「＋」按鈕；輸入片名搜尋 TMDB，自動帶入海報、上映年份、導演與類型，再寫下評分（0.5–10）與心得
 - **排行與回顧**：依評分排名；題材分布、每月觀影數量
 - **設定**：匯出／匯入 JSON 備份檔（含海報）
 - **離線可用的資料儲存**：所有資料存在瀏覽器的 IndexedDB，不經過任何伺服器
@@ -18,6 +20,7 @@
 - IndexedDB 儲存紀錄與海報圖片（Blob）
 - 上傳的海報會先用 Canvas 縮小到寬 600px 再存，節省空間
 - Web App Manifest：支援「加入主畫面」
+- TMDB API，透過 Cloudflare Worker 代理：前端只呼叫自己的 Worker，Token 存在 Worker 的 Secret，不會出現在瀏覽器或 GitHub
 
 ## 專案結構
 
@@ -28,6 +31,9 @@ js/app.js               主程式：分頁、表單、海報牆、排行與回�
 js/db.js                IndexedDB 讀寫
 js/backup.js            備份匯出與匯入
 js/intro.js             開場說明與放映機過場
+js/tmdb.js              透過 Worker 查詢 TMDB
+js/config.js            版本號與 Worker 網址
+worker/worker.js        Cloudflare Worker 原始碼（參考用）
 manifest.webmanifest    加入主畫面用的設定
 icons/                  App 圖示
 ```
@@ -46,9 +52,12 @@ python -m http.server 5173
 ## 開發規劃
 
 - [x] 手動記錄、海報牆、排行、題材統計、備份
-- [ ] 串接 TMDB API：輸入片名自動帶入海報、年份、導演、類型（透過 Cloudflare Worker 代理，金鑰不放在前端）
+- [x] 串接 TMDB API：輸入片名自動帶入海報、年份、導演、類型（透過 Cloudflare Worker 代理，金鑰不放在前端）
+- [ ] Worker 程式碼改由 GitHub 自動部署
 - [ ] AI 年度觀影回顧：根據一年的評分與心得產生回顧文章
 
 ## 聲明
 
-本網站為個人非商業作品。電影名稱、海報與相關圖像的著作權屬於各電影公司及權利人所有。
+本網站為個人非商業作品。This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+電影名稱、海報與相關圖像的著作權屬於各電影公司及權利人所有。

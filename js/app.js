@@ -1,8 +1,9 @@
 // app.js — 主程式：畫面切換、表單、海報牆、排行與回顧、設定
 
-import * as db from './db.js';
-import { initIntro, showIntro, resetIntro } from './intro.js';
-import { exportBackup, importBackup } from './backup.js';
+import * as db from './db.js?v=0.2.0';
+import { initIntro, showIntro, resetIntro } from './intro.js?v=0.2.0';
+import { exportBackup, importBackup } from './backup.js?v=0.2.0';
+import { searchMovies, getMovieDetails, posterSrc } from './tmdb.js?v=0.2.0';
 
 // ---------- 小工具 ----------
 const $ = id => document.getElementById(id);
@@ -22,6 +23,7 @@ const posterURLs = new Map();            // 電影 id → 海報的暫時網址�
 let editId = null;                       // 正在編輯哪一筆；null 代表新增
 let openId = null;                       // 詳細資料視窗開著的是哪一筆
 let pendingFile = null;                  // 使用者剛選、還沒存的海報檔
+let picked = null;                       // 從 TMDB 選中的電影 { id, posterPath }
 
 // 沒有海報時，依片名產生固定的漸層色塊
 const HUES = [20, 340, 280, 210, 160, 300, 0, 250];
@@ -31,7 +33,8 @@ function placeholderStyle(m) {
   const a = HUES[h % HUES.length];
   return `background:linear-gradient(160deg,hsl(${a} 45% 26%),hsl(${(a + 40) % 360} 50% 9%))`;
 }
-const posterURL = m => posterURLs.get(m.id) || '';
+// 海報優先順序：自己上傳的 → TMDB 的 → 沒有（用色塊）
+const posterURL = m => posterURLs.get(m.id) || posterSrc(m.posterPath) || '';
 function thumb(m) {
   const u = posterURL(m);
   return `<span class="th" style="${u ? `background-image:url('${u}')` : placeholderStyle(m)}">${u ? '' : esc(m.title)}</span>`;
@@ -117,6 +120,7 @@ function show(v) {
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
   document.querySelectorAll('nav.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.v === v));
   setFabMenu(false);
+  $('fab').hidden = v === 'add'; // 填表時隱藏「＋」，避免蓋住表單
   if (v === 'set') $('setmsg').textContent = '';
   if (location.hash !== '#' + v) history.replaceState(null, '', '#' + v);
   window.scrollTo(0, 0);
@@ -155,8 +159,9 @@ $('ffile').addEventListener('change', e => {
 });
 
 function resetForm() {
-  editId = null; pendingFile = null;
+  editId = null; pendingFile = null; picked = null;
   $('form').reset();
+  $('tres').innerHTML = ''; $('tmsg').textContent = '';
   $('fdate').value = today();
   $('rout').textContent = '7.0';
   $('prev').style.backgroundImage = '';
@@ -170,7 +175,8 @@ $('cancel').addEventListener('click', () => { resetForm(); show('log'); });
 function startEdit(id) {
   const m = movies.find(x => x.id === id);
   if (!m) return;
-  editId = id; pendingFile = null; $('ffile').value = '';
+  editId = id; pendingFile = null; picked = null; $('ffile').value = '';
+  $('tres').innerHTML = ''; $('tmsg').textContent = '';
   $('fname').value = m.title;
   $('fdate').value = m.date;
   $('fyear').value = m.releaseYear || '';
@@ -215,7 +221,10 @@ $('form').addEventListener('submit', async e => {
     releaseYear: $('fyear').value.trim(),
     director: $('fdir').value.trim(),
     genres: splitGenres($('fgen').value),
-    hasPoster: old ? !!old.hasPoster : false,
+    tmdbId: picked ? picked.id : (old ? old.tmdbId || null : null),
+    posterPath: picked ? picked.posterPath : (old ? old.posterPath || '' : ''),
+    // 選了 TMDB 的電影就改用 TMDB 海報；之後再上傳圖片則以上傳的為準
+    hasPoster: picked ? false : (old ? !!old.hasPoster : false),
     created: old ? old.created : Date.now(),
     updated: Date.now(),
   };
@@ -225,6 +234,8 @@ $('form').addEventListener('submit', async e => {
     if (pendingFile) {
       await db.putPoster(movie.id, await shrinkImage(pendingFile));
       movie.hasPoster = true;
+    } else if (picked && old && old.hasPoster) {
+      await db.deletePoster(movie.id);
     }
     await db.putMovie(movie);
     const wasEdit = !!editId;
@@ -240,6 +251,51 @@ $('form').addEventListener('submit', async e => {
   }
 });
 
+// ---------- TMDB 搜尋 ----------
+async function runSearch() {
+  const q = $('fname').value.trim();
+  if (!q) { $('tmsg').textContent = '先輸入片名'; return; }
+  $('tsearch').disabled = true;
+  $('tmsg').textContent = '搜尋中…';
+  $('tres').innerHTML = '';
+  try {
+    const results = await searchMovies(q);
+    if (!results.length) { $('tmsg').textContent = '找不到符合的電影，可以換個片名，或直接手動填寫。'; return; }
+    $('tmsg').textContent = '選一部正確的電影：';
+    $('tres').innerHTML = results.map(r => `<button type="button" data-tmdb="${r.id}">
+        ${r.posterPath ? `<img src="${posterSrc(r.posterPath, 'w92')}" alt="" loading="lazy">` : '<span class="noimg"></span>'}
+        <span><b>${esc(r.title)}</b><small>${esc(r.year || '年份不明')}${r.originalTitle && r.originalTitle !== r.title ? ' · ' + esc(r.originalTitle) : ''}</small></span>
+      </button>`).join('');
+  } catch (err) {
+    $('tmsg').textContent = err.message;
+  } finally {
+    $('tsearch').disabled = false;
+  }
+}
+
+async function pickMovie(id) {
+  $('tmsg').textContent = '讀取電影資料中…';
+  try {
+    const d = await getMovieDetails(id);
+    picked = { id: d.id, posterPath: d.posterPath };
+    $('fname').value = d.title;
+    $('fyear').value = d.year;
+    $('fdir').value = d.director;
+    $('fgen').value = d.genres.join('、');
+    pendingFile = null; $('ffile').value = '';
+    $('prev').style.backgroundImage = d.posterPath ? `url('${posterSrc(d.posterPath)}')` : '';
+    $('tres').innerHTML = '';
+    $('tmsg').textContent = `已帶入《${d.title}》的資料，確認後填上評分和心得。`;
+  } catch (err) {
+    $('tmsg').textContent = err.message;
+  }
+}
+
+$('tsearch').addEventListener('click', runSearch);
+// 在片名欄按 Enter 是搜尋，不是送出表單
+$('fname').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); runSearch(); } });
+$('tres').addEventListener('click', e => { const b = e.target.closest('[data-tmdb]'); if (b) pickMovie(b.dataset.tmdb); });
+
 // ---------- 詳細資料視窗 ----------
 const dlg = $('dlg');
 function openDetail(id) {
@@ -254,6 +310,8 @@ function openDetail(id) {
   $('dgen').innerHTML = genresOf(m).map(g => `<span>${esc(g)}</span>`).join('');
   $('dscore').textContent = fmt(m.rating) + ' / 10';
   $('drev').textContent = m.review || '（沒有寫心得）';
+  $('dtmdb').hidden = !m.tmdbId;
+  if (m.tmdbId) $('dtmdb').href = 'https://www.themoviedb.org/movie/' + Number(m.tmdbId);
   $('confirm').hidden = true;
   $('confirm').textContent = '確定要刪除這筆紀錄嗎？刪除後無法復原。';
   $('ddel').textContent = '刪除';
