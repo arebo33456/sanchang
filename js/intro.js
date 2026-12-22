@@ -1,6 +1,8 @@
 // intro.js — 開場說明與放映機倒數過場
 
-const SEEN_KEY = 'sanchang.introSeen';
+import { storageName } from './env.js?v=0.6.1';
+
+const SEEN_KEY = storageName('sanchang.introSeen');
 const $ = id => document.getElementById(id);
 
 let timers = [];

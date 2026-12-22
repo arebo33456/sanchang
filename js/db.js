@@ -10,7 +10,9 @@
 // 為什麼待映另開一個表，不放進 movies？待映沒有評分和觀看日期，
 // 分開存放，排行和統計就不可能不小心把它算進去。
 
-const DB_NAME = 'sanchang';
+import { storageName } from './env.js?v=0.6.1';
+
+const DB_NAME = storageName('sanchang'); // 測試站會變成 'sanchang-test'，不碰正式站的資料
 const DB_VERSION = 2; // 新增資料表時要 +1，瀏覽器才會執行下面的 onupgradeneeded
 
 let dbPromise = null;

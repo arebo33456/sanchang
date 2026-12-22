@@ -1,10 +1,12 @@
 // app.js — 主程式：畫面切換、表單、海報牆、排行與回顧、設定
 
-import * as db from './db.js?v=0.5.0';
-import { initIntro, showIntro, resetIntro } from './intro.js?v=0.5.0';
-import { exportBackup, importBackup } from './backup.js?v=0.5.0';
-import { searchMovies, getMovieDetails, posterSrc } from './tmdb.js?v=0.5.0';
-import { cleanGenres } from './genres.js?v=0.5.0';
+import * as db from './db.js?v=0.6.1';
+import { initIntro, showIntro, resetIntro } from './intro.js?v=0.6.1';
+import { exportBackup, importBackup } from './backup.js?v=0.6.1';
+import { searchMovies, getMovieDetails, posterSrc } from './tmdb.js?v=0.6.1';
+import { cleanGenres } from './genres.js?v=0.6.1';
+import { storageName, markTestSite } from './env.js?v=0.6.1';
+import { planBig } from './layout.js?v=0.6.1';
 
 // ---------- 小工具 ----------
 const $ = id => document.getElementById(id);
@@ -20,7 +22,8 @@ const genresOf = m => cleanGenres(m.genres);
 
 // ---------- 狀態 ----------
 const ALL = 'all';                       // 年份選單「全部」的值
-let year = String(new Date().getFullYear()); // 目前選的年份（文字 '2026'，或 ALL）；每次打開預設今年
+let chosenYear = ALL;                    // 使用者選的年份（文字 '2026'，或 ALL）；每次打開預設「全部」
+let year = ALL;                          // 畫面實際用的年份，由 renderYears 依紀錄決定
 let movies = [];                         // 所有電影紀錄（已映）
 let watchlist = [];                      // 待映片單
 const UNLOCK_AT = 12;                    // 累積幾部已映電影後解鎖「高分放大」
@@ -31,7 +34,7 @@ let editId = null;                       // 正在編輯哪一筆；null 代表�
 let openId = null;                       // 詳細資料視窗開著的是哪一筆
 let pendingFile = null;                  // 使用者剛選、還沒存的海報檔
 let openWantId = null;                   // 待映視窗開著的是哪一部
-let formBack = 'log';                    // 表單按「取消」後要回到哪一頁
+let formBack = 'wall';                   // 表單按「返回」或「取消」後要回到哪一頁
 let picked = null;                       // 從 TMDB 選中的電影 { id, posterPath }
 
 // 沒有海報時，依片名產生固定的漸層色塊
@@ -75,8 +78,11 @@ function renderYears() {
   const years = [...new Set([now, ...movies.map(yearOf).filter(Boolean)])].sort().reverse();
   // 有日期不明的紀錄時也要能選「全部」，否則那些紀錄永遠看不到
   const options = years.length > 1 || movies.some(m => !yearOf(m)) ? [...years, ALL] : years;
-  // 選到的年份已經沒有紀錄（例如刪掉最後一筆）就回到今年
-  if (!options.includes(year)) year = now;
+  // 選到的年份已經沒有紀錄（例如刪掉最後一筆）就回到「全部」
+  if (!options.includes(chosenYear)) chosenYear = ALL;
+  // 只有一個年份時，「全部」就等於那一年：直接顯示年份，回顧也維持每月統計。
+  // chosenYear 仍然是 ALL，所以一有第二個年份的紀錄，就會自動變成「全部」
+  year = options.includes(chosenYear) ? chosenYear : options[0];
   document.querySelectorAll('.yr').forEach(box => {
     const text = box.querySelector('b'), select = box.querySelector('select');
     // 只有一個年份時顯示純文字，沒有箭頭
@@ -87,7 +93,7 @@ function renderYears() {
     select.value = year;
   });
 }
-document.querySelectorAll('.yr select').forEach(s => s.addEventListener('change', () => { year = s.value; render(); }));
+document.querySelectorAll('.yr select').forEach(s => s.addEventListener('change', () => { chosenYear = s.value; render(); }));
 
 // ---------- 海報牆：已映與待映 ----------
 const SLOGAN = { seen: '把想說的話，留在這裡。', want: '下一場，想看什麼？' };
@@ -102,7 +108,7 @@ document.querySelectorAll('#wallseg button').forEach(b => b.addEventListener('cl
 // ---------- 海報排列：高低錯落與高分放大 ----------
 // 這兩個設定只是畫面偏好，存 localStorage 就好，不放進電影資料庫。
 // 讀寫失敗（例如瀏覽器禁止儲存）時照常使用，只是下次打開不會記得。
-const LAYOUT_KEY = 'sanchang.wallLayout', UNLOCK_KEY = 'sanchang.topUnlocked';
+const LAYOUT_KEY = storageName('sanchang.wallLayout'), UNLOCK_KEY = storageName('sanchang.topUnlocked');
 const readPref = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const savePref = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 
@@ -133,16 +139,35 @@ function layoutWall() {
   const cols = tracks.length, enlarge = canEnlarge(cols);
   const seen = wallMode === 'seen', top = seen && wallLayout === 'top';
   const big = top && enlarge;
+  const width = parseFloat(tracks[0]);
   wall.classList.toggle('big', big);
+  wall.style.setProperty('--row', (width * 1.5).toFixed(1) + 'px'); // 一格的高度 = 寬 × 1.5
   wall.classList.toggle('gold', top && !enlarge);
   // 高低錯落用在：預設排列，以及手機的「高分金邊」。待映維持整齊的格狀
   const posters = wall.querySelectorAll('.post');
   const stagger = seen && !big && posters.length > 1;
   wall.classList.toggle('stagger', stagger);
-  wall.style.setProperty('--drop', (parseFloat(tracks[0]) * 0.75).toFixed(1) + 'px'); // 海報高 = 寬 × 1.5，再取一半
+  wall.style.setProperty('--drop', (width * 0.375).toFixed(1) + 'px'); // 海報高 = 寬 × 1.5，再取四分之一
   posters.forEach((p, i) => p.classList.toggle('down', stagger && i % cols % 2 === 1));
+  placeBig(wall, posters, big ? cols : 0);
   // 手機不會放大，按鈕名稱也跟著改，避免使用者以為壞掉
   document.querySelector('#layseg [data-layout=top]').textContent = enlarge ? '高分放大' : '高分金邊';
+}
+
+// 只指定大海報的格子，小海報交給 CSS Grid 照順序補滿。cols 為 0 代表不放大，把位置清掉
+function placeBig(wall, posters, cols) {
+  posters.forEach(p => { p.classList.remove('xl'); p.style.gridArea = ''; });
+  if (!cols) return;
+  const feats = [...wall.querySelectorAll('.feat')]; // 依觀看日期由新到舊
+  if (!feats.length) return;
+  // 用主打片的 id 決定擺法：重新整理不會變，主打片、片數或年份改變時才可能重排
+  const seed = feats.map(p => p.dataset.id).sort().join();
+  planBig(posters.length, feats.length, cols, seed).forEach((s, i) => {
+    // 位置不夠時會少放大幾部，優先放大分數高的
+    const p = feats.find(f => +f.dataset.rank === i);
+    p.classList.add('xl');
+    p.style.gridArea = `${s.row + 1} / ${s.col + 1} / span 2 / span 2`;
+  });
 }
 new ResizeObserver(layoutWall).observe($('wall'));
 
@@ -163,15 +188,15 @@ $('utry').addEventListener('click', () => { udlg.close(); setLayout('top'); });
 $('ulater').addEventListener('click', () => udlg.close());
 addEventListener('intro-done', checkUnlock);
 
-// 已映：依選擇的年份顯示，feat 是要突顯的電影 id
+// 已映：依選擇的年份顯示，feat 是要突顯的電影 id，由高分到低分
 function renderWall(list, avg, best, feat, emptyText, switchTip) {
   $('stats').innerHTML = list.length
     ? `<div><b>${list.length}</b>部電影</div><div><b>${fmt(avg)}</b>平均評分</div><div><b>${esc(best.title)}</b>最高分</div>` : '';
   $('wall').innerHTML = list.length ? list.map(m => {
-    const isFeat = feat.has(m.id);
+    const rank = feat.indexOf(m.id), isFeat = rank >= 0; // 第幾名，0 是最高分
     // 放大的海報改用比較大的 TMDB 圖，才不會模糊
     const u = isFeat && !posterURLs.has(m.id) ? posterSrc(m.posterPath, 'w500') : posterURL(m);
-    return `<button class="post${isFeat ? ' feat' : ''}" data-id="${esc(m.id)}" aria-label="${esc(m.title)}">
+    return `<button class="post${isFeat ? ' feat' : ''}" data-id="${esc(m.id)}"${isFeat ? ` data-rank="${rank}"` : ''} aria-label="${esc(m.title)}">
       ${u ? `<img src="${u}" alt="" loading="lazy">` : `<span class="ph" style="${placeholderStyle(m)}">${esc(m.title)}</span>`}
       <span class="badge">${fmt(m.rating)}</span><span class="cap">${esc(m.title)}</span></button>`;
   }).join('') : `<div class="empty" style="grid-column:1/-1">${emptyText}<br>${switchTip}寫下第一部電影，海報就會出現在這裡。<br><button class="btn" data-go="add">新增心得</button></div>`;
@@ -189,6 +214,78 @@ function renderWant() {
   }).join('') : `<div class="empty" style="grid-column:1/-1">待映片單還是空的。<br>先把想看的電影放進來，看完再寫心得。<br><button class="btn" data-go="want">加入待看</button></div>`;
 }
 
+// ---------- 觀影日誌：日記風與票根風 ----------
+const LOG_KEY = storageName('sanchang.logStyle');
+let logStyle = readPref(LOG_KEY) === 'ticket' ? 'ticket' : 'diary'; // 預設日記，記住上次的選擇
+document.querySelectorAll('#logseg button').forEach(b => b.addEventListener('click', () => {
+  logStyle = b.dataset.log;
+  savePref(LOG_KEY, logStyle);
+  render();
+}));
+
+// 把 '2026-12-22' 拆成顯示用的月份、日期和星期；格式不對時歸到「日期不明」
+function dateParts(date) {
+  const [, y, m, d] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || '') || [];
+  if (!y) return { month: '日期不明', md: '—', day: '—', week: '' };
+  const week = '日一二三四五六'[new Date(+y, +m - 1, +d).getDay()];
+  return { month: `${y} 年 ${+m} 月`, md: `${+m}/${+d}`, day: String(+d), week: '週' + week };
+}
+
+// 心得：先顯示幾行（行數由 CSS 決定），真的超出時 measureWords 才會打開「繼續讀」。
+// 沒寫心得時，整句話就是補寫的按鈕
+const wordsHTML = m => m.review
+  ? `<p class="words">${esc(m.review)}</p><button class="txt more" aria-expanded="false" hidden>繼續讀</button>`
+  : `<button class="noword" data-edit="${esc(m.id)}" data-write>這一場，還沒寫下什麼。<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg><span class="sr">補寫心得</span></button>`;
+const editHTML = m => `<button class="txt edit" data-edit="${esc(m.id)}" aria-label="編輯《${esc(m.title)}》">編輯</button>`;
+
+// 日記風：左邊大日期，心得在前，電影資訊縮小放下面
+function diaryEntry(m, d) {
+  const info = [fmt(m.rating) + ' 分', m.director, genresOf(m).join('、')].filter(Boolean).map(esc).join(' · ');
+  return `<article class="diary" data-entry="${esc(m.id)}">
+    <time datetime="${esc(m.date)}"><b>${d.day}</b>${d.week}</time>
+    <div class="body">${wordsHTML(m)}
+      <div class="film"><button class="who" data-id="${esc(m.id)}">${thumb(m)}<span><b>${esc(m.title)}</b><small>${info}</small></span></button>${editHTML(m)}</div>
+    </div></article>`;
+}
+
+// 票根風：左邊海報，中間片名和心得，右邊撕票處放日期和分數
+function ticketEntry(m, d) {
+  return `<article class="tkt" data-entry="${esc(m.id)}">
+    <button class="pic" data-id="${esc(m.id)}" aria-label="查看《${esc(m.title)}》">${thumb(m)}</button>
+    <div class="body"><h4>${esc(m.title)}</h4>${m.director ? `<small>${esc(m.director)}</small>` : ''}
+      ${wordsHTML(m)}${editHTML(m)}</div>
+    <div class="stub"><time datetime="${esc(m.date)}"><b>${d.md}</b>${d.week}</time><span class="sc">${fmt(m.rating)}</span></div>
+  </article>`;
+}
+
+function renderLog(list, emptyText) {
+  document.querySelectorAll('#logseg button').forEach(b => b.setAttribute('aria-selected', b.dataset.log === logStyle));
+  const entry = logStyle === 'ticket' ? ticketEntry : diaryEntry;
+  let month = ''; // list 已經由新到舊排好，月份改變時就插入一個新的標題
+  $('log').innerHTML = list.length ? list.map(m => {
+    const d = dateParts(m.date), head = d.month === month ? '' : `<h3 class="month">${d.month}</h3>`;
+    month = d.month;
+    return head + entry(m, d);
+  }).join('') : `<div class="empty">${emptyText}<br>散場以後的感想，會一篇一篇留在這裡。<br><button class="btn" data-go="add">新增心得</button></div>`;
+  measureWords();
+}
+
+// 檢查每篇心得有沒有被截斷，有才顯示「繼續讀」。日誌沒打開時量不到，等打開後 ResizeObserver 會再呼叫
+function measureWords() {
+  if (!$('log').clientWidth) return;
+  document.querySelectorAll('#log .words:not(.open)').forEach(p => {
+    p.nextElementSibling.hidden = p.scrollHeight <= p.clientHeight + 2;
+  });
+}
+new ResizeObserver(measureWords).observe($('log'));
+$('log').addEventListener('click', e => {
+  const more = e.target.closest('.more');
+  if (!more) return;
+  const open = more.previousElementSibling.classList.toggle('open');
+  more.textContent = open ? '收起' : '繼續讀';
+  more.setAttribute('aria-expanded', open);
+});
+
 // ---------- 畫面 ----------
 function render() {
   renderYears();
@@ -201,7 +298,7 @@ function render() {
   const avg = list.length ? list.reduce((s, m) => s + (+m.rating || 0), 0) / list.length : 0;
   // 依評分排序，同分時最近看的優先。海報牆的主打片和排行頁共用，兩邊名次才會一致
   const ranked = [...list].sort((a, b) => b.rating - a.rating || (b.date || '').localeCompare(a.date || ''));
-  const feat = new Set(wallLayout === 'top' ? ranked.slice(0, featCount(list.length)).map(m => m.id) : []);
+  const feat = wallLayout === 'top' ? ranked.slice(0, featCount(list.length)).map(m => m.id) : [];
 
   // 海報牆：待映不分年份，所以由 renderWant 另外處理
   if (wallMode === 'want') renderWant(); else renderWall(list, avg, ranked[0], feat, emptyText, switchTip);
@@ -210,13 +307,7 @@ function render() {
   document.querySelectorAll('#layseg button').forEach(b => b.setAttribute('aria-selected', b.dataset.layout === wallLayout));
   layoutWall();
 
-  // 觀影日誌
-  $('log').innerHTML = list.length ? list.map(m => `<div class="item">${thumb(m)}<div class="tx">
-      <div class="t">${esc(m.title)}</div>
-      <div class="m">${esc(m.date)} · ${fmt(m.rating)} 分${m.director ? ' · ' + esc(m.director) : ''}</div>
-      ${genresOf(m).length ? `<div class="chips">${genresOf(m).map(g => `<span>${esc(g)}</span>`).join('')}</div>` : ''}
-      ${m.review ? `<div class="r">${esc(m.review)}</div>` : ''}
-    </div><button data-edit="${esc(m.id)}">編輯</button></div>`).join('') : `<p style="color:var(--dim)">${emptyText}</p>`;
+  renderLog(list, emptyText);
 
   // 排名
   $('rank').innerHTML = ranked.length ? ranked.map((m, i) => `<button class="rr" data-id="${esc(m.id)}">
@@ -240,7 +331,7 @@ function renderRecap(list, avg) {
   const untagged = list.filter(m => !genresOf(m).length).length;
   $('genres').innerHTML = sorted.length
     ? sorted.map(([k, v]) => `<div class="gr"><span>${esc(k)}</span><span class="track"><i style="width:${(v.n / max * 100).toFixed(0)}%"></i></span><span class="v">${v.n} 部 · ${fmt(v.s / v.n)}</span></div>`).join('')
-      + (untagged ? `<p class="hint" style="margin-top:10px">還有 ${untagged} 部沒有填類型，可以到「瀏覽紀錄」編輯補上。</p>` : '')
+      + (untagged ? `<p class="hint" style="margin-top:10px">還有 ${untagged} 部沒有填類型，可以到「日誌」編輯補上。</p>` : '')
     : `<p class="hint">還沒有類型資料。新增紀錄時填上類型（例如：科幻、冒險），這裡就會出現統計。</p>`;
 
   if (year === ALL) renderByYear(list); else renderByMonth(list);
@@ -279,9 +370,12 @@ function renderByYear(list) {
 
 // ---------- 分頁切換（網址 #wall、#stats… 會跟著變，重新整理也會停在同一頁）----------
 const VIEWS = ['wall', 'stats', 'set', 'add', 'want', 'log'];
+const currentView = () => document.querySelector('.view.on').id.slice(2);
 function show(v) {
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
-  document.querySelectorAll('nav.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.v === v));
+  // 排行與回顧是從海報牆進去的，所以底部仍然亮「海報牆」，使用者才知道自己在哪
+  const tab = v === 'stats' ? 'wall' : v;
+  document.querySelectorAll('nav.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.v === tab));
   setFabMenu(false);
   $('fab').hidden = v === 'add' || v === 'want'; // 填表和搜尋時隱藏「＋」，避免蓋住表單
   if (v === 'set') $('setmsg').textContent = '';
@@ -310,16 +404,20 @@ document.addEventListener('click', e => {
   const go = e.target.closest('[data-go]');
   if (go) {
     // 從「新增心得」「加入待看」進來時都從空白開始，不留下上次沒存的內容
-    if (go.dataset.go === 'add') resetForm();
+    if (go.dataset.go === 'add') { resetForm(); formBack = currentView(); }
     if (go.dataset.go === 'want') resetWant();
     show(go.dataset.go);
     return;
   }
   const ed = e.target.closest('[data-edit]');
-  if (ed) { startEdit(ed.dataset.edit); return; }
+  if (ed) {
+    startEdit(ed.dataset.edit);
+    if ('write' in ed.dataset) $('frev').focus(); // 點「還沒寫下什麼」進來，游標直接放在心得欄
+    return;
+  }
   const want = e.target.closest('[data-want]');
   if (want) { openWant(want.dataset.want); return; }
-  const card = e.target.closest('.post,.rr');
+  const card = e.target.closest('[data-id]'); // 海報、排名、日誌裡的電影
   if (card) openDetail(card.dataset.id);
 });
 
@@ -332,7 +430,7 @@ $('ffile').addEventListener('change', e => {
 });
 
 function resetForm() {
-  editId = null; pendingFile = null; picked = null; formBack = 'log';
+  editId = null; pendingFile = null; picked = null; formBack = 'wall';
   $('form').reset();
   $('tres').innerHTML = ''; $('tmsg').textContent = '';
   $('fdate').value = today();
@@ -343,13 +441,16 @@ function resetForm() {
   $('cancel').hidden = true; $('cancel').textContent = '取消編輯';
   $('msg').textContent = '';
 }
-$('cancel').addEventListener('click', () => { const back = formBack; resetForm(); show(back); });
+function leaveForm() { const back = formBack; resetForm(); show(back); }
+$('cancel').addEventListener('click', leaveForm);
+$('fback').addEventListener('click', leaveForm);
 
 function startEdit(id) {
   const m = movies.find(x => x.id === id);
   if (!m) return;
   resetForm();
   editId = id;
+  formBack = currentView(); // 從哪一頁按編輯，存好或取消後就回到哪一頁
   $('fname').value = m.title;
   $('fdate').value = m.date;
   $('fyear').value = m.releaseYear || '';
@@ -429,15 +530,20 @@ $('form').addEventListener('submit', async e => {
       await db.deletePoster(movie.id);
     }
     if (want) await db.moveToSeen(movie, want.id); else await db.putMovie(movie);
-    const wasEdit = !!editId;
+    const wasEdit = !!editId, back = wasEdit ? formBack : 'wall'; // 新增的回海報牆，編輯的回原本那頁
     await loadAll();
     // 存的是別的年份時，跟著切過去，才看得到剛存的那部
-    if (!inYear(movie)) year = yearOf(movie);
+    if (chosenYear !== ALL && !inYear(movie)) chosenYear = yearOf(movie);
     setWallMode('seen');
     render();
     resetForm();
     $('msg').textContent = wasEdit ? '已更新' : want ? '已儲存，從待映移到已映' : '已儲存，海報已放上牆';
-    setTimeout(() => { $('msg').textContent = ''; show('wall'); }, 900);
+    setTimeout(() => {
+      $('msg').textContent = '';
+      show(back);
+      // 回到日誌時捲到剛剛那一篇，不用從頭找
+      if (back === 'log') document.querySelector(`[data-entry="${CSS.escape(movie.id)}"]`)?.scrollIntoView({ block: 'center' });
+    }, 900);
   } catch (err) {
     $('msg').textContent = '儲存失敗：' + (err && err.message || err);
   } finally {
@@ -666,8 +772,9 @@ $('reintro').addEventListener('click', () => { resetIntro(); showIntro(); });
 // 資料庫升級被別的分頁擋住時的提醒；對方關閉後會自動繼續
 addEventListener('db-blocked', () => { $('note').textContent = '請先關閉其他開著「散場以後」的分頁，這裡就會繼續載入。'; });
 async function start() {
+  markTestSite(); // 只有測試站會顯示「測試版」標籤
   initIntro();
-  renderYears(); // 資料還沒讀完前先顯示今年
+  renderYears(); // 資料還沒讀完前先顯示年份
   resetForm();
   const h = location.hash.slice(1);
   if (VIEWS.includes(h)) show(h);
