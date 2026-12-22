@@ -1,9 +1,10 @@
 // backup.js — 匯出、匯入備份檔
-// 備份格式：{ app, version, exportedAt, movies: [...] }
+// 備份格式：{ app, version, exportedAt, movies: [...], watchlist: [...] }
 // 海報會轉成 data URL（一串文字）放進每筆紀錄的 posterData 欄位，
 // 所以一個 .json 檔就包含全部資料。
+// watchlist（待映片單）是 v0.4.0 加的；舊備份沒有這個欄位，一樣可以匯入。
 
-import { getAllMovies, getPoster, putMovie, putPoster } from './db.js?v=0.3.0';
+import { getAllMovies, getPoster, putPoster, moveToSeen, getWatchlist, putWatch } from './db.js?v=0.4.0';
 
 const pad = n => String(n).padStart(2, '0');
 
@@ -35,7 +36,8 @@ export async function exportBackup() {
     }
     out.push(copy);
   }
-  const json = JSON.stringify({ app: '散場以後', version: 1, exportedAt: new Date().toString(), movies: out }, null, 1);
+  const watchlist = await getWatchlist();
+  const json = JSON.stringify({ app: '散場以後', version: 2, exportedAt: new Date().toString(), movies: out, watchlist }, null, 1);
 
   // 產生一個暫時的下載連結並點擊它
   const d = new Date();
@@ -48,8 +50,20 @@ export async function exportBackup() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
-  return out.length;
+  return { movies: out.length, watch: watchlist.length };
 }
+
+// 觀影紀錄和待映共用的電影資料；檔案內容不能直接相信，逐欄檢查長度和格式
+const cleanInfo = (raw, normalizeGenres) => ({
+  id: String(raw.id),
+  title: String(raw.title).slice(0, 80),
+  releaseYear: String(raw.releaseYear || '').slice(0, 4),
+  director: String(raw.director || '').slice(0, 80),
+  genres: normalizeGenres(Array.isArray(raw.genres) ? raw.genres.join('、') : raw.genres),
+  tmdbId: Number(raw.tmdbId) || null,
+  posterPath: typeof raw.posterPath === 'string' && /^\/[\w.-]+$/.test(raw.posterPath) ? raw.posterPath : '',
+  created: Number(raw.created) || Date.now(),
+});
 
 // 把備份檔內容逐筆檢查、清理後寫回資料庫；onProgress 用來更新畫面上的進度
 export async function importBackup(file, normalizeGenres, onProgress) {
@@ -61,18 +75,11 @@ export async function importBackup(file, normalizeGenres, onProgress) {
   for (const raw of list) {
     if (!raw || !raw.id || !raw.title) continue;
     const movie = {
-      id: String(raw.id),
-      title: String(raw.title).slice(0, 80),
+      ...cleanInfo(raw, normalizeGenres),
       date: String(raw.date || '').slice(0, 10),
       rating: Math.min(10, Math.max(0.5, Number(raw.rating) || 5)),
       review: String(raw.review || '').slice(0, 4000),
-      releaseYear: String(raw.releaseYear || '').slice(0, 4),
-      director: String(raw.director || '').slice(0, 80),
-      genres: normalizeGenres(Array.isArray(raw.genres) ? raw.genres.join('、') : raw.genres),
-      tmdbId: Number(raw.tmdbId) || null,
-      posterPath: typeof raw.posterPath === 'string' && /^\/[\w.-]+$/.test(raw.posterPath) ? raw.posterPath : '',
       hasPoster: false,
-      created: Number(raw.created) || Date.now(),
       updated: Date.now(),
     };
     const pd = typeof raw.posterData === 'string' && raw.posterData.startsWith('data:image/') ? raw.posterData : '';
@@ -80,9 +87,30 @@ export async function importBackup(file, normalizeGenres, onProgress) {
       await putPoster(movie.id, dataURLToBlob(pd));
       movie.hasPoster = true;
     }
-    await putMovie(movie);
+    // 待映轉成紀錄時會沿用同一個 id，所以同 id 的待映代表已經看完，一起移除
+    await moveToSeen(movie, movie.id);
     count++;
     onProgress && onProgress(count, list.length);
+  }
+  return { movies: count, watch: await importWatchlist(data.watchlist, normalizeGenres) };
+}
+
+// 匯入待映片單。兩種情況會略過：
+//   1. 這部已經看完、寫成紀錄了（id 相同），還原舊備份時不該讓它又跑回待映
+//   2. 片單裡已經有同一部電影（TMDB 編號相同），避免重複
+async function importWatchlist(list, normalizeGenres) {
+  if (!Array.isArray(list)) return 0;
+  const seenIds = new Set((await getAllMovies()).map(m => m.id));
+  const current = await getWatchlist();
+  let count = 0;
+  for (const raw of list) {
+    if (!raw || !raw.id || !raw.title) continue;
+    const item = cleanInfo(raw, normalizeGenres);
+    if (seenIds.has(item.id)) continue;
+    if (current.some(w => w.id !== item.id && w.tmdbId && w.tmdbId === item.tmdbId)) continue;
+    await putWatch(item);
+    current.push(item);
+    count++;
   }
   return count;
 }

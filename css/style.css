@@ -14,7 +14,7 @@ button{cursor:pointer}
 @keyframes fade{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 #intro .ticket{width:112px;height:72px;margin:0 auto 18px;color:var(--acc);transform:rotate(-8deg)}
 #intro h1{font-size:clamp(40px,10vw,64px);font-weight:900;letter-spacing:.08em}
-#intro .tag{color:var(--dim);margin:10px 0 28px}
+#intro .tag{color:var(--dim);margin:12px 0 28px;line-height:1.8}
 #intro ul{list-style:none;padding:0;margin:0 0 30px;display:grid;gap:12px;text-align:left}
 #intro li{display:flex;gap:14px;align-items:flex-start;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
 #intro li b{display:block}
@@ -51,7 +51,7 @@ button{cursor:pointer}
 @keyframes flash{0%{opacity:0}25%{opacity:.95}100%{opacity:0}}
 @keyframes out{to{opacity:0}}
 .view{display:none;padding:22px 0 40px}
-.hero{padding:16px 0 18px}
+.hero{padding:16px 0 20px}
 .hero h1{font-size:clamp(34px,8vw,54px);font-weight:900;letter-spacing:.06em}
 .hero p{margin:6px 0 0;color:var(--dim)}
 #note{font-size:13px}
@@ -59,7 +59,6 @@ button{cursor:pointer}
 .yr b{font-weight:500;color:var(--ink);font-size:16px}
 .yr select{appearance:none;-webkit-appearance:none;border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 36px 0 14px;font-size:16px;font-weight:500;color:var(--ink);cursor:pointer;background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' fill='none' stroke='%23ff7a1a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 1.5L6 6l4.5-4.5'/%3E%3C/svg%3E") no-repeat right 14px center/12px 8px}
 .yr select:hover{border-color:var(--acc)}
-.hero .yr{display:block;margin-top:12px}
 .vh .yr{margin-left:auto}
 .shead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
 .shead .seg{margin-bottom:0}
@@ -156,11 +155,17 @@ nav.tabs button[aria-selected=true] svg{color:var(--acc)}
 #fabmenu button{display:flex;align-items:center;gap:10px;background:var(--bg2);border:1px solid var(--line);color:var(--ink);border-radius:30px;min-height:48px;padding:0 18px;font-weight:700;box-shadow:0 8px 24px #000}
 #fabmenu svg{width:18px;height:18px;color:var(--acc)}
 body{padding-bottom:160px}
-#tmsg{font-size:13px;color:var(--gold);min-height:1.2em;margin-top:-6px}
+.smsg{font-size:13px;color:var(--gold);min-height:1.2em;margin-top:-6px}
 .tres{display:grid;gap:8px}
 .tres:empty{display:none}
 .tres button{display:flex;gap:12px;align-items:center;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px;color:var(--ink);width:100%}
 .tres button:hover,.tres button:focus-visible{border-color:var(--acc)}
+/* 加入待看：右側顯示「＋ 加入」或「已在待映」 */
+.tres button>span:nth-child(2){flex:1}
+.tres .st{flex:none;font-size:13px;font-weight:700;color:var(--acc)}
+.tres button:disabled{cursor:default;border-color:var(--line)}
+.tres button:disabled .st{color:var(--dim)}
+#wdlg .tlink{margin:14px 0 12px}
 .tres img,.tres .noimg{width:46px;aspect-ratio:2/3;border-radius:4px;object-fit:cover;flex:none;background:var(--bg2)}
 .tres b{display:block;font-size:15px}
 .tres small{color:var(--dim);font-size:13px}

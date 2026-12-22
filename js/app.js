@@ -1,9 +1,10 @@
 // app.js — 主程式：畫面切換、表單、海報牆、排行與回顧、設定
 
-import * as db from './db.js?v=0.3.0';
-import { initIntro, showIntro, resetIntro } from './intro.js?v=0.3.0';
-import { exportBackup, importBackup } from './backup.js?v=0.3.0';
-import { searchMovies, getMovieDetails, posterSrc } from './tmdb.js?v=0.3.0';
+import * as db from './db.js?v=0.4.0';
+import { initIntro, showIntro, resetIntro } from './intro.js?v=0.4.0';
+import { exportBackup, importBackup } from './backup.js?v=0.4.0';
+import { searchMovies, getMovieDetails, posterSrc } from './tmdb.js?v=0.4.0';
+import { cleanGenres } from './genres.js?v=0.4.0';
 
 // ---------- 小工具 ----------
 const $ = id => document.getElementById(id);
@@ -13,17 +14,22 @@ const pad = n => String(n).padStart(2, '0');
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const fmt = n => Number(n || 0).toFixed(1);
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
-const splitGenres = s => [...new Set(String(s || '').split(/[、,，/／\s]+/).map(x => x.trim()).filter(Boolean))].slice(0, 6);
-const genresOf = m => (Array.isArray(m.genres) ? m.genres : []);
+const splitGenres = s => cleanGenres(String(s || '').split(/[、,，/／\s]+/).map(x => x.trim()).filter(Boolean)).slice(0, 6);
+// 所有畫面都從這裡拿類型，所以以前存下來的簡體類型也會顯示成繁體、一起統計
+const genresOf = m => cleanGenres(m.genres);
 
 // ---------- 狀態 ----------
 const ALL = 'all';                       // 年份選單「全部」的值
 let year = String(new Date().getFullYear()); // 目前選的年份（文字 '2026'，或 ALL）；每次打開預設今年
-let movies = [];                         // 所有電影紀錄
+let movies = [];                         // 所有電影紀錄（已映）
+let watchlist = [];                      // 待映片單
+let wallMode = 'seen';                   // 海報牆目前顯示 'seen' 已映 或 'want' 待映
 const posterURLs = new Map();            // 電影 id → 海報的暫時網址（object URL）
 let editId = null;                       // 正在編輯哪一筆；null 代表新增
 let openId = null;                       // 詳細資料視窗開著的是哪一筆
 let pendingFile = null;                  // 使用者剛選、還沒存的海報檔
+let openWantId = null;                   // 待映視窗開著的是哪一部
+let formBack = 'log';                    // 表單按「取消」後要回到哪一頁
 let picked = null;                       // 從 TMDB 選中的電影 { id, posterPath }
 
 // 沒有海報時，依片名產生固定的漸層色塊
@@ -44,6 +50,7 @@ function thumb(m) {
 // ---------- 載入資料 ----------
 async function loadAll() {
   movies = await db.getAllMovies();
+  watchlist = await db.getWatchlist();
   for (const url of posterURLs.values()) URL.revokeObjectURL(url);
   posterURLs.clear();
   for (const m of movies) {
@@ -80,6 +87,40 @@ function renderYears() {
 }
 document.querySelectorAll('.yr select').forEach(s => s.addEventListener('change', () => { year = s.value; render(); }));
 
+// ---------- 海報牆：已映與待映 ----------
+const SLOGAN = { seen: '把想說的話，留在這裡。', want: '下一場，想看什麼？' };
+function setWallMode(mode) {
+  wallMode = mode;
+  document.querySelectorAll('#wallseg button').forEach(b => b.setAttribute('aria-selected', b.dataset.wall === mode));
+  $('slogan').textContent = SLOGAN[mode];
+  $('wallyr').hidden = mode === 'want'; // 待映還沒有觀看日期，年份選單用不到
+}
+document.querySelectorAll('#wallseg button').forEach(b => b.addEventListener('click', () => { setWallMode(b.dataset.wall); render(); }));
+
+// 已映：依選擇的年份顯示
+function renderWall(list, avg, best, emptyText, switchTip) {
+  $('stats').innerHTML = list.length
+    ? `<div><b>${list.length}</b>部電影</div><div><b>${fmt(avg)}</b>平均評分</div><div><b>${esc(best.title)}</b>最高分</div>` : '';
+  $('wall').innerHTML = list.length ? list.map(m => {
+    const u = posterURL(m);
+    return `<button class="post" data-id="${esc(m.id)}" aria-label="${esc(m.title)}">
+      ${u ? `<img src="${u}" alt="" loading="lazy">` : `<span class="ph" style="${placeholderStyle(m)}">${esc(m.title)}</span>`}
+      <span class="badge">${fmt(m.rating)}</span><span class="cap">${esc(m.title)}</span></button>`;
+  }).join('') : `<div class="empty" style="grid-column:1/-1">${emptyText}<br>${switchTip}寫下第一部電影，海報就會出現在這裡。<br><button class="btn" data-go="add">新增心得</button></div>`;
+}
+
+// 待映：最近加入的排前面，沒有評分標籤
+function renderWant() {
+  const list = [...watchlist].sort((a, b) => b.created - a.created);
+  $('stats').innerHTML = list.length ? `<div><b>${list.length}</b>部待映</div>` : '';
+  $('wall').innerHTML = list.length ? list.map(w => {
+    const u = posterSrc(w.posterPath);
+    return `<button class="post" data-want="${esc(w.id)}" aria-label="${esc(w.title)}">
+      ${u ? `<img src="${u}" alt="" loading="lazy">` : `<span class="ph" style="${placeholderStyle(w)}">${esc(w.title)}</span>`}
+      <span class="cap">${esc(w.title)}</span></button>`;
+  }).join('') : `<div class="empty" style="grid-column:1/-1">待映片單還是空的。<br>先把想看的電影放進來，看完再寫心得。<br><button class="btn" data-go="want">加入待看</button></div>`;
+}
+
 // ---------- 畫面 ----------
 function render() {
   renderYears();
@@ -91,15 +132,8 @@ function render() {
   const avg = list.length ? list.reduce((s, m) => s + (+m.rating || 0), 0) / list.length : 0;
   const best = [...list].sort((a, b) => b.rating - a.rating)[0];
 
-  // 海報牆
-  $('stats').innerHTML = list.length
-    ? `<div><b>${list.length}</b>部電影</div><div><b>${fmt(avg)}</b>平均評分</div><div><b>${esc(best.title)}</b>最高分</div>` : '';
-  $('wall').innerHTML = list.length ? list.map(m => {
-    const u = posterURL(m);
-    return `<button class="post" data-id="${esc(m.id)}" aria-label="${esc(m.title)}">
-      ${u ? `<img src="${u}" alt="" loading="lazy">` : `<span class="ph" style="${placeholderStyle(m)}">${esc(m.title)}</span>`}
-      <span class="badge">${fmt(m.rating)}</span><span class="cap">${esc(m.title)}</span></button>`;
-  }).join('') : `<div class="empty" style="grid-column:1/-1">${emptyText}<br>${switchTip}寫下第一部電影，海報就會出現在這裡。<br><button class="btn" data-go="add">新增心得</button></div>`;
+  // 海報牆：待映不分年份，所以由 renderWant 另外處理
+  if (wallMode === 'want') renderWant(); else renderWall(list, avg, best, emptyText, switchTip);
 
   // 觀影日誌
   $('log').innerHTML = list.length ? list.map(m => `<div class="item">${thumb(m)}<div class="tx">
@@ -169,12 +203,12 @@ function renderByYear(list) {
 }
 
 // ---------- 分頁切換（網址 #wall、#stats… 會跟著變，重新整理也會停在同一頁）----------
-const VIEWS = ['wall', 'stats', 'set', 'add', 'log'];
+const VIEWS = ['wall', 'stats', 'set', 'add', 'want', 'log'];
 function show(v) {
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
   document.querySelectorAll('nav.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.v === v));
   setFabMenu(false);
-  $('fab').hidden = v === 'add'; // 填表時隱藏「＋」，避免蓋住表單
+  $('fab').hidden = v === 'add' || v === 'want'; // 填表和搜尋時隱藏「＋」，避免蓋住表單
   if (v === 'set') $('setmsg').textContent = '';
   if (location.hash !== '#' + v) history.replaceState(null, '', '#' + v);
   window.scrollTo(0, 0);
@@ -186,8 +220,9 @@ function setFabMenu(open) {
 
 document.querySelectorAll('nav.tabs button').forEach(b => b.addEventListener('click', () => show(b.dataset.v)));
 $('fab').addEventListener('click', e => { e.stopPropagation(); setFabMenu($('fabmenu').hidden); });
-document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => {
-  document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-selected', x === b));
+// 只選排行頁的切換鈕；海報牆的「已映｜待映」用同樣的外觀，但各自運作
+document.querySelectorAll('#v-stats .seg button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('#v-stats .seg button').forEach(x => x.setAttribute('aria-selected', x === b));
   $('p-rank').hidden = b.dataset.p !== 'rank';
   $('p-recap').hidden = b.dataset.p !== 'recap';
 }));
@@ -197,9 +232,17 @@ addEventListener('hashchange', () => { const h = location.hash.slice(1); if (VIE
 document.addEventListener('click', e => {
   if (!e.target.closest('#fabmenu,#fab')) setFabMenu(false);
   const go = e.target.closest('[data-go]');
-  if (go) { if (go.dataset.go === 'add' && go.closest('#fabmenu')) resetForm(); show(go.dataset.go); return; }
+  if (go) {
+    // 從「新增心得」「加入待看」進來時都從空白開始，不留下上次沒存的內容
+    if (go.dataset.go === 'add') resetForm();
+    if (go.dataset.go === 'want') resetWant();
+    show(go.dataset.go);
+    return;
+  }
   const ed = e.target.closest('[data-edit]');
   if (ed) { startEdit(ed.dataset.edit); return; }
+  const want = e.target.closest('[data-want]');
+  if (want) { openWant(want.dataset.want); return; }
   const card = e.target.closest('.post,.rr');
   if (card) openDetail(card.dataset.id);
 });
@@ -213,7 +256,7 @@ $('ffile').addEventListener('change', e => {
 });
 
 function resetForm() {
-  editId = null; pendingFile = null; picked = null;
+  editId = null; pendingFile = null; picked = null; formBack = 'log';
   $('form').reset();
   $('tres').innerHTML = ''; $('tmsg').textContent = '';
   $('fdate').value = today();
@@ -221,16 +264,16 @@ function resetForm() {
   $('prev').style.backgroundImage = '';
   $('ftitle').textContent = '寫一筆觀影紀錄';
   $('save').textContent = '儲存紀錄';
-  $('cancel').hidden = true;
+  $('cancel').hidden = true; $('cancel').textContent = '取消編輯';
   $('msg').textContent = '';
 }
-$('cancel').addEventListener('click', () => { resetForm(); show('log'); });
+$('cancel').addEventListener('click', () => { const back = formBack; resetForm(); show(back); });
 
 function startEdit(id) {
   const m = movies.find(x => x.id === id);
   if (!m) return;
-  editId = id; pendingFile = null; picked = null; $('ffile').value = '';
-  $('tres').innerHTML = ''; $('tmsg').textContent = '';
+  resetForm();
+  editId = id;
   $('fname').value = m.title;
   $('fdate').value = m.date;
   $('fyear').value = m.releaseYear || '';
@@ -243,7 +286,21 @@ function startEdit(id) {
   $('ftitle').textContent = '編輯紀錄';
   $('save').textContent = '更新紀錄';
   $('cancel').hidden = false;
-  $('msg').textContent = '';
+  show('add');
+}
+
+// 從待映寫心得：把存好的電影資料帶進表單，不必再搜尋一次。
+// 這裡只填表單，不動待映片單；要等按下儲存才會移走，所以中途取消，電影還在待映。
+function startFromWant(id) {
+  const w = watchlist.find(x => x.id === id);
+  if (!w) return;
+  resetForm();
+  picked = { id: w.tmdbId, posterPath: w.posterPath };
+  fillMovie({ title: w.title, year: w.releaseYear, director: w.director, genres: genresOf(w), posterPath: w.posterPath });
+  $('ftitle').textContent = '看完了，寫心得';
+  $('tmsg').textContent = `已帶入《${w.title}》的資料。儲存後會從待映移到已映。`;
+  $('cancel').textContent = '取消'; $('cancel').hidden = false;
+  formBack = 'wall';
   show('add');
 }
 
@@ -266,8 +323,12 @@ $('form').addEventListener('submit', async e => {
   const title = $('fname').value.trim();
   if (!title) { $('msg').textContent = '請填寫作品名稱'; return; }
   const old = editId ? movies.find(x => x.id === editId) : null;
+  // 新增的電影如果在待映片單裡，就視為看完了，儲存後移到已映。
+  // 用 TMDB 編號比對：中途改選別部電影時，原本那部會留在待映。
+  const want = !old && picked ? watchlist.find(w => w.tmdbId === picked.id) : null;
   const movie = {
-    id: editId || newId(),
+    // 沿用待映的 id，之後匯入舊備份才認得出這部已經看完
+    id: editId || (want ? want.id : newId()),
     title,
     date: $('fdate').value || today(),
     rating: +$('frate').value,
@@ -291,14 +352,15 @@ $('form').addEventListener('submit', async e => {
     } else if (picked && old && old.hasPoster) {
       await db.deletePoster(movie.id);
     }
-    await db.putMovie(movie);
+    if (want) await db.moveToSeen(movie, want.id); else await db.putMovie(movie);
     const wasEdit = !!editId;
     await loadAll();
     // 存的是別的年份時，跟著切過去，才看得到剛存的那部
     if (!inYear(movie)) year = yearOf(movie);
+    setWallMode('seen');
     render();
     resetForm();
-    $('msg').textContent = wasEdit ? '已更新' : '已儲存，海報已放上牆';
+    $('msg').textContent = wasEdit ? '已更新' : want ? '已儲存，從待映移到已映' : '已儲存，海報已放上牆';
     setTimeout(() => { $('msg').textContent = ''; show('wall'); }, 900);
   } catch (err) {
     $('msg').textContent = '儲存失敗：' + (err && err.message || err);
@@ -308,25 +370,42 @@ $('form').addEventListener('submit', async e => {
 });
 
 // ---------- TMDB 搜尋 ----------
-async function runSearch() {
-  const q = $('fname').value.trim();
-  if (!q) { $('tmsg').textContent = '先輸入片名'; return; }
-  $('tsearch').disabled = true;
-  $('tmsg').textContent = '搜尋中…';
-  $('tres').innerHTML = '';
+// 寫心得和加入待看共用同一套搜尋；差別只在每筆結果要畫成什麼樣子（row）和提示文字
+async function runSearch({ input, btn, msg, box, row, pickText, noneText }) {
+  if (btn.disabled) return; // 上一次搜尋還沒回來，避免連按 Enter 重複查詢
+  const q = input.value.trim();
+  if (!q) { msg.textContent = '先輸入片名'; return; }
+  btn.disabled = true;
+  msg.textContent = '搜尋中…';
+  box.innerHTML = '';
   try {
     const results = await searchMovies(q);
-    if (!results.length) { $('tmsg').textContent = '找不到符合的電影，可以換個片名，或直接手動填寫。'; return; }
-    $('tmsg').textContent = '選一部正確的電影：';
-    $('tres').innerHTML = results.map(r => `<button type="button" data-tmdb="${r.id}">
-        ${r.posterPath ? `<img src="${posterSrc(r.posterPath, 'w92')}" alt="" loading="lazy">` : '<span class="noimg"></span>'}
-        <span><b>${esc(r.title)}</b><small>${esc(r.year || '年份不明')}${r.originalTitle && r.originalTitle !== r.title ? ' · ' + esc(r.originalTitle) : ''}</small></span>
-      </button>`).join('');
+    msg.textContent = results.length ? pickText : noneText;
+    box.innerHTML = results.map(row).join('');
   } catch (err) {
-    $('tmsg').textContent = err.message;
+    msg.textContent = err.message;
   } finally {
-    $('tsearch').disabled = false;
+    btn.disabled = false;
   }
+}
+// 一筆搜尋結果的海報、片名、年份
+const resultInner = r => `${r.posterPath ? `<img src="${posterSrc(r.posterPath, 'w92')}" alt="" loading="lazy">` : '<span class="noimg"></span>'}
+        <span><b>${esc(r.title)}</b><small>${esc(r.year || '年份不明')}${r.originalTitle && r.originalTitle !== r.title ? ' · ' + esc(r.originalTitle) : ''}</small></span>`;
+
+const searchForReview = () => runSearch({
+  input: $('fname'), btn: $('tsearch'), msg: $('tmsg'), box: $('tres'),
+  row: r => `<button type="button" data-tmdb="${Number(r.id)}">${resultInner(r)}</button>`,
+  pickText: '選一部正確的電影：',
+  noneText: '找不到符合的電影，可以換個片名，或直接手動填寫。',
+});
+
+// 把電影資料填進表單（從 TMDB 選片、從待映寫心得都會用到）
+function fillMovie(d) {
+  $('fname').value = d.title;
+  $('fyear').value = d.year;
+  $('fdir').value = d.director;
+  $('fgen').value = d.genres.join('、');
+  $('prev').style.backgroundImage = d.posterPath ? `url('${posterSrc(d.posterPath)}')` : '';
 }
 
 async function pickMovie(id) {
@@ -334,12 +413,8 @@ async function pickMovie(id) {
   try {
     const d = await getMovieDetails(id);
     picked = { id: d.id, posterPath: d.posterPath };
-    $('fname').value = d.title;
-    $('fyear').value = d.year;
-    $('fdir').value = d.director;
-    $('fgen').value = d.genres.join('、');
+    fillMovie(d);
     pendingFile = null; $('ffile').value = '';
-    $('prev').style.backgroundImage = d.posterPath ? `url('${posterSrc(d.posterPath)}')` : '';
     $('tres').innerHTML = '';
     $('tmsg').textContent = `已帶入《${d.title}》的資料，確認後填上評分和心得。`;
   } catch (err) {
@@ -347,10 +422,99 @@ async function pickMovie(id) {
   }
 }
 
-$('tsearch').addEventListener('click', runSearch);
+$('tsearch').addEventListener('click', searchForReview);
 // 在片名欄按 Enter 是搜尋，不是送出表單
-$('fname').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); runSearch(); } });
+$('fname').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); searchForReview(); } });
 $('tres').addEventListener('click', e => { const b = e.target.closest('[data-tmdb]'); if (b) pickMovie(b.dataset.tmdb); });
+
+// ---------- 加入待看 ----------
+function resetWant() {
+  $('wform').reset();
+  $('wmsg').textContent = ''; $('wres').innerHTML = '';
+  $('wgo').hidden = true;
+}
+
+$('wform').addEventListener('submit', e => {
+  e.preventDefault();
+  runSearch({
+    input: $('wname'), btn: $('wsearch'), msg: $('wmsg'), box: $('wres'),
+    row: r => {
+      const added = watchlist.some(w => w.tmdbId === r.id);
+      // 看過的仍然可以加（想重看），只是標示出來
+      const seen = movies.some(m => m.tmdbId === r.id);
+      return `<button type="button" data-add="${Number(r.id)}" ${added ? 'disabled' : ''}>${resultInner(r)}<span class="st">${added ? '已在待映' : seen ? '看過，再加入' : '＋ 加入'}</span></button>`;
+    },
+    pickText: '點一下就能加入，可以連續加好幾部：',
+    noneText: '找不到符合的電影，可以換個片名，或用原文片名試試。',
+  });
+});
+
+// 加入時就把導演、類型一起存好，之後寫心得直接帶入，不用再查一次
+async function addWant(btn) {
+  const status = btn.querySelector('.st'), before = status.textContent;
+  btn.disabled = true;
+  status.textContent = '加入中…';
+  try {
+    const d = await getMovieDetails(btn.dataset.add);
+    if (!watchlist.some(w => w.tmdbId === d.id)) {
+      const item = {
+        id: newId(), title: d.title, releaseYear: d.year, director: d.director,
+        genres: d.genres, tmdbId: d.id, posterPath: d.posterPath, created: Date.now(),
+      };
+      await db.putWatch(item);
+      watchlist.push(item);
+    }
+    status.textContent = '已在待映';
+    $('wmsg').textContent = `已把《${d.title}》加入待映。`;
+    $('wgo').hidden = false;
+    // 加完後按返回，也會直接看到待映片單
+    setWallMode('want');
+    render();
+  } catch (err) {
+    btn.disabled = false;
+    status.textContent = before;
+    $('wmsg').textContent = '加入失敗：' + (err && err.message || err);
+  }
+}
+$('wres').addEventListener('click', e => { const b = e.target.closest('[data-add]'); if (b) addWant(b); });
+$('wgo').addEventListener('click', () => show('wall'));
+
+// ---------- 待映視窗 ----------
+const wdlg = $('wdlg');
+function openWant(id) {
+  const w = watchlist.find(x => x.id === id);
+  if (!w) return;
+  openWantId = id;
+  const u = posterSrc(w.posterPath), pp = $('wpost');
+  pp.setAttribute('style', u ? `background-image:url('${u}')` : placeholderStyle(w));
+  pp.textContent = u ? '' : w.title;
+  $('wtitle').textContent = w.title;
+  $('wmeta').textContent = [w.releaseYear && w.releaseYear + ' 年', w.director && '導演 ' + w.director].filter(Boolean).join(' · ');
+  $('wgen').innerHTML = genresOf(w).map(g => `<span>${esc(g)}</span>`).join('');
+  $('wtmdb').hidden = !w.tmdbId;
+  if (w.tmdbId) $('wtmdb').href = 'https://www.themoviedb.org/movie/' + Number(w.tmdbId);
+  $('wdmsg').textContent = '';
+  $('wdel').textContent = '移出待映';
+  wdlg.showModal();
+}
+$('wclose').addEventListener('click', () => wdlg.close());
+$('wdone').addEventListener('click', () => { wdlg.close(); startFromWant(openWantId); });
+$('wdel').addEventListener('click', async () => {
+  // 和刪除紀錄一樣，按兩次才會真的移除，避免誤觸
+  if ($('wdel').textContent !== '確定移出') {
+    $('wdel').textContent = '確定移出';
+    $('wdmsg').textContent = '要把這部電影移出待映嗎？';
+    return;
+  }
+  try {
+    await db.deleteWatch(openWantId);
+    watchlist = watchlist.filter(w => w.id !== openWantId);
+    wdlg.close();
+    render();
+  } catch (err) {
+    $('wdmsg').textContent = '移除失敗：' + (err && err.message || err);
+  }
+});
 
 // ---------- 詳細資料視窗 ----------
 const dlg = $('dlg');
@@ -390,12 +554,13 @@ $('ddel').addEventListener('click', async () => {
 });
 
 // ---------- 設定 ----------
+const countText = n => `${n.movies} 筆紀錄` + (n.watch ? `、${n.watch} 部待映` : '');
 $('exp').addEventListener('click', async () => {
   $('exp').disabled = true;
   $('setmsg').textContent = '正在整理備份（包含海報）…';
   try {
     const n = await exportBackup();
-    $('setmsg').textContent = `已匯出 ${n} 筆紀錄。`;
+    $('setmsg').textContent = `已匯出 ${countText(n)}。`;
   } catch (err) {
     $('setmsg').textContent = '匯出失敗：' + (err && err.message || err);
   } finally {
@@ -411,7 +576,7 @@ $('imp').addEventListener('change', async e => {
     const n = await importBackup(file, splitGenres, (i, total) => { $('setmsg').textContent = `匯入中… ${i}/${total}`; });
     await loadAll();
     render();
-    $('setmsg').textContent = `已匯入 ${n} 筆紀錄。`;
+    $('setmsg').textContent = `已匯入 ${countText(n)}。`;
   } catch (err) {
     $('setmsg').textContent = '匯入失敗：' + (err && err.message || err);
   } finally {
@@ -422,6 +587,8 @@ $('imp').addEventListener('change', async e => {
 $('reintro').addEventListener('click', () => { resetIntro(); showIntro(); });
 
 // ---------- 啟動 ----------
+// 資料庫升級被別的分頁擋住時的提醒；對方關閉後會自動繼續
+addEventListener('db-blocked', () => { $('note').textContent = '請先關閉其他開著「散場以後」的分頁，這裡就會繼續載入。'; });
 async function start() {
   initIntro();
   renderYears(); // 資料還沒讀完前先顯示今年
@@ -430,6 +597,7 @@ async function start() {
   if (VIEWS.includes(h)) show(h);
   try {
     await loadAll();
+    $('note').textContent = '';
     db.requestPersist();
   } catch (err) {
     $('note').textContent = '無法讀取資料：' + (err && err.message || err) + '（無痕模式可能無法儲存）';

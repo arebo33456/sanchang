@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=0.3.0">
+<link rel="stylesheet" href="css/style.css?v=0.4.0">
 </head>
 <body>
 
@@ -24,7 +24,7 @@
   <div class="box">
     <svg class="ticket" viewBox="0 0 96 60" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true"><path d="M6 6H90V22a8 8 0 0 0 0 16V54H6V38a8 8 0 0 0 0-16Z"/><path d="M68 10V50" stroke-dasharray="3 4"/><path d="M36 17l3.5 7.2 7.9 1.1-5.7 5.6 1.3 7.9-7-3.7-7 3.7 1.3-7.9-5.7-5.6 7.9-1.1Z" fill="currentColor" stroke="none"/><path d="M76 22v16M82 22v16" stroke-width="2"/><path d="M18 46h36" stroke-width="2" opacity=".6"/></svg>
     <h1>散場以後</h1>
-    <p class="tag">燈亮之後，把那部電影留下來。</p>
+    <p class="tag">電影散場以後，還剩下什麼？<br>你的感想才正要開始。</p>
     <ul>
       <li><i>1</i><div><b>寫下每一場</b><span>搜尋片名，海報會自動帶入，再寫下評分和心得。</span></div></li>
       <li><i>2</i><div><b>一整年的海報牆</b><span>看過的電影會排成一面海報牆，還能依你的評分排出年度排行。</span></div></li>
@@ -50,7 +50,12 @@
 
 <!-- ===== 海報牆 ===== -->
 <section id="v-wall" class="view on" aria-label="海報牆">
-  <div class="hero"><h1>散場以後</h1><p id="sub"><span class="yr"><b hidden></b><select aria-label="選擇年份" hidden></select></span></p><p id="note"></p></div>
+  <div class="hero"><h1>散場以後</h1><p id="slogan">把想說的話，留在這裡。</p><p id="note" role="status"></p></div>
+  <!-- 左：切換已映／待映；右：年份（待映不分年份，切過去時會隱藏） -->
+  <div class="shead">
+    <div class="seg" id="wallseg" role="tablist" aria-label="切換海報牆"><button role="tab" data-wall="seen" aria-selected="true">已映</button><button role="tab" data-wall="want" aria-selected="false">待映</button></div>
+    <span class="yr" id="wallyr"><b hidden></b><select aria-label="選擇年份" hidden></select></span>
+  </div>
   <div class="stats" id="stats"></div>
   <div class="wall" id="wall"></div>
 </section>
@@ -65,7 +70,7 @@
         <span class="tline"><input type="text" id="fname" required maxlength="80" placeholder="輸入片名後按搜尋"><button type="button" class="btn ai" id="tsearch">搜尋</button></span>
       </label>
       <p class="fhint">選好電影後，海報和資料會自動帶入，不用自己上傳。</p>
-      <div id="tmsg" role="status"></div>
+      <div class="smsg" id="tmsg" role="status"></div>
       <div class="tres" id="tres"></div>
       <div class="row">
         <label class="f">觀看日期<input type="date" id="fdate" required></label>
@@ -90,6 +95,23 @@
         <button class="btn" type="submit" id="save">儲存紀錄</button>
         <button class="btn ghost" type="button" id="cancel" hidden>取消編輯</button>
       </div>
+    </form>
+  </div>
+</section>
+
+<!-- ===== 加入待看 ===== -->
+<section id="v-want" class="view" aria-label="加入待看">
+  <div class="rec">
+    <div class="vh"><button class="back" data-go="wall">← 返回</button></div>
+    <form id="wform" autocomplete="off">
+      <h2>加入待看</h2>
+      <label class="f">想看哪部電影？
+        <span class="tline"><input type="text" id="wname" maxlength="80" placeholder="輸入片名後按搜尋"><button type="submit" class="btn ai" id="wsearch">搜尋</button></span>
+      </label>
+      <p class="fhint">點一下電影就會加入待映。看完之後，再從待映寫下心得。</p>
+      <div class="smsg" id="wmsg" role="status"></div>
+      <div class="tres" id="wres"></div>
+      <button type="button" class="btn ghost" id="wgo" hidden>去看待映片單</button>
     </form>
   </div>
 </section>
@@ -140,7 +162,7 @@
     <h2 style="font-size:26px">設定</h2>
     <section>
       <h4>匯出備份</h4>
-      <p>把所有紀錄（含海報和心得）存成一個 .json 檔，放在自己的電腦或雲端硬碟。</p>
+      <p>把所有紀錄（含海報、心得和待映片單）存成一個 .json 檔，放在自己的電腦或雲端硬碟。</p>
       <button class="btn" id="exp">匯出備份檔</button>
     </section>
     <section>
@@ -157,7 +179,7 @@
     <footer class="about">
       <div class="ab-head">
         <svg viewBox="0 0 96 60" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true"><path d="M6 6H90V22a8 8 0 0 0 0 16V54H6V38a8 8 0 0 0 0-16Z"/><path d="M68 10V50" stroke-dasharray="3 4"/><path d="M36 17l3.5 7.2 7.9 1.1-5.7 5.6 1.3 7.9-7-3.7-7 3.7 1.3-7.9-5.7-5.6 7.9-1.1Z" fill="currentColor" stroke="none"/></svg>
-        <div><b>散場以後</b><span>個人觀影紀錄 · 非商業用途</span></div><span class="ver">v0.3.0</span>
+        <div><b>散場以後</b><span>個人觀影紀錄 · 非商業用途</span></div><span class="ver">v0.4.0</span>
       </div>
       <dl>
         <div><dt>資料來源</dt><dd>搜尋到的片名、海報、上映年份、導演與類型來自 TMDB（The Movie Database）；評分與心得由使用者自行輸入。</dd></div>
@@ -179,10 +201,11 @@
 <nav class="tabs" role="tablist">
   <button role="tab" data-v="wall" aria-selected="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="9" rx="1"/><rect x="3" y="15" width="7" height="6" rx="1"/><rect x="14" y="15" width="7" height="6" rx="1"/></svg>海報牆</button>
   <button role="tab" data-v="stats" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 20V10M12 20V4M18 20v-7"/></svg>排行與回顧</button>
-  <button role="tab" data-v="set" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>設定</button>
+  <button role="tab" data-v="set" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path stroke-linejoin="round" d="M10.4 4.9L10.6 1.8L13.4 1.8L13.6 4.9L15.9 5.8L18.2 3.8L20.2 5.8L18.2 8.1L19.1 10.4L22.2 10.6L22.2 13.4L19.1 13.6L18.2 15.9L20.2 18.2L18.2 20.2L15.9 18.2L13.6 19.1L13.4 22.2L10.6 22.2L10.4 19.1L8.1 18.2L5.8 20.2L3.8 18.2L5.8 15.9L4.9 13.6L1.8 13.4L1.8 10.6L4.9 10.4L5.8 8.1L3.8 5.8L5.8 3.8L8.1 5.8Z"/></svg>設定</button>
 </nav>
 <div id="fabmenu" hidden>
   <button data-go="log"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>瀏覽紀錄</button>
+  <button data-go="want"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>加入待看</button>
   <button data-go="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg>新增心得</button>
 </div>
 <button id="fab" aria-label="新增或瀏覽紀錄" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -208,6 +231,25 @@
   </div>
 </dialog>
 
-<script type="module" src="js/app.js?v=0.3.0"></script>
+<!-- ===== 待映電影 ===== -->
+<dialog id="wdlg" aria-labelledby="wtitle">
+  <div class="dl">
+    <div class="pp" id="wpost"></div>
+    <div>
+      <h3 id="wtitle"></h3>
+      <div class="m" id="wmeta"></div>
+      <div class="chips" id="wgen"></div>
+      <a class="tlink" id="wtmdb" href="#" target="_blank" rel="noopener">在 TMDB 查看這部電影 ↗</a>
+      <div class="smsg" id="wdmsg" role="status"></div>
+      <div class="acts">
+        <button class="btn" id="wdone">看完了，寫心得</button>
+        <button class="btn ghost" id="wdel">移出待映</button>
+        <button class="btn ghost" id="wclose">關閉</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<script type="module" src="js/app.js?v=0.4.0"></script>
 </body>
 </html>

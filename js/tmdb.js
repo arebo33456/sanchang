@@ -3,10 +3,11 @@
 //
 // 什麼時候會發出請求？
 //   1. 使用者按「搜尋」或在片名欄按 Enter → 呼叫一次 /search
-//   2. 使用者從結果中選一部電影 → 呼叫一次 /movie/{id}
+//   2. 使用者從結果中選一部電影（寫心得或加入待看）→ 呼叫一次 /movie/{id}
 // 選好之後資料就存進自己的紀錄，之後看海報牆不會再呼叫 API。
 
-import { WORKER_URL } from './config.js?v=0.3.0';
+import { WORKER_URL } from './config.js?v=0.4.0';
+import { cleanGenres } from './genres.js?v=0.4.0';
 
 const IMAGE_BASE = 'https://image.tmdb.org/t/p/';
 
@@ -48,7 +49,7 @@ export async function getMovieDetails(id) {
     title: d.title || d.original_title || '',
     year: (d.release_date || '').slice(0, 4),
     posterPath: d.poster_path || '',
-    genres: (d.genres || []).map(g => g.name).filter(Boolean),
+    genres: cleanGenres((d.genres || []).map(g => g.name).filter(Boolean)), // TMDB 有些類型是簡體，先轉成繁體
     director: directors.join('、'),
   };
 }
