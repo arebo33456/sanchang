@@ -1,0 +1,81 @@
+# 自動部署：main 分支 → 正式站，test 分支 → 測試站（/test/）
+# 檔案位置：.github/workflows/deploy.yml（main 和 test 兩個分支都要有）
+name: 部署網站
+
+on:
+  push:
+    branches: [main, test]
+  workflow_dispatch: # 也可以在 Actions 頁手動執行
+
+# 只給這個流程需要的權限：讀程式碼、發布 Pages
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 同一時間只跑一個部署，避免兩邊同時更新時互相蓋掉
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      # GitHub Pages 每次部署都會取代整個網站，所以不管更新哪個分支，兩邊都要一起取出
+      - name: 取出正式版（main）
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          path: main-src
+          persist-credentials: false
+
+      - name: 檢查有沒有 test 分支
+        id: check
+        run: |
+          code=0
+          git ls-remote --exit-code --heads "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/test || code=$?
+          # 0 = 有、2 = 沒有；其他代表查詢失敗，要停下來，不能當成沒有 test 而把測試站刪掉
+          case $code in
+            0) echo "found=true" >> "$GITHUB_OUTPUT" ;;
+            2) echo "found=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$code" ;;
+          esac
+
+      - name: 取出測試版（test）
+        if: steps.check.outputs.found == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: test
+          path: test-src
+          persist-credentials: false
+
+      - name: 組合兩個網站
+        run: |
+          # 複製網站檔案，拿掉不需要公開在網站上的部分
+          copy() {
+            mkdir -p "$2"
+            cp -R "$1/." "$2/"
+            rm -rf "$2/.git" "$2/.github" "$2/PROJECT.md"
+          }
+          copy main-src site
+          # 安全檢查：v0.6.1 以前的程式不會分開資料，放上測試站會動到正式站的紀錄，所以不發布
+          if [ ! -d test-src ]; then
+            echo "::notice::還沒有 test 分支，這次只更新正式站"
+          elif [ -f test-src/js/env.js ] && grep -q "env.js" test-src/js/db.js; then
+            copy test-src site/test
+          else
+            echo "::warning::test 分支的版本太舊（沒有分開資料的功能），這次不發布測試站"
+          fi
+
+      - name: 打包
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - name: 發布
+        id: deploy
+        uses: actions/deploy-pages@v5
