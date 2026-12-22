@@ -4,7 +4,8 @@
 // 所以一個 .json 檔就包含全部資料。
 // watchlist（待映片單）是 v0.4.0 加的；舊備份沒有這個欄位，一樣可以匯入。
 
-import { getAllMovies, getPoster, putPoster, moveToSeen, getWatchlist, putWatch } from './db.js?v=0.5.0';
+import { getAllMovies, getPoster, putPoster, moveToSeen, getWatchlist, putWatch } from './db.js?v=0.6.1';
+import { IS_TEST } from './env.js?v=0.6.1';
 
 const pad = n => String(n).padStart(2, '0');
 
@@ -41,7 +42,8 @@ export async function exportBackup() {
 
   // 產生一個暫時的下載連結並點擊它
   const d = new Date();
-  const filename = `散場以後備份_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.json`;
+  // 測試站的備份檔名加上標記，避免之後誤匯入正式站
+  const filename = `散場以後${IS_TEST ? '測試版' : ''}備份_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.json`;
   const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url;
