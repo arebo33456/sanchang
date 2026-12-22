@@ -11,6 +11,7 @@ function finishProjector() {
   $('proj').hidden = true;
   $('proj').classList.remove('end');
   window.scrollTo(0, 0);
+  dispatchEvent(new Event('intro-done')); // 通知 app.js 過場結束，可以跳出解鎖通知了
 }
 
 // 播放 3、2、1 倒數，約 4 秒後淡出到主畫面

@@ -1,10 +1,10 @@
 // app.js — 主程式：畫面切換、表單、海報牆、排行與回顧、設定
 
-import * as db from './db.js?v=0.4.0';
-import { initIntro, showIntro, resetIntro } from './intro.js?v=0.4.0';
-import { exportBackup, importBackup } from './backup.js?v=0.4.0';
-import { searchMovies, getMovieDetails, posterSrc } from './tmdb.js?v=0.4.0';
-import { cleanGenres } from './genres.js?v=0.4.0';
+import * as db from './db.js?v=0.5.0';
+import { initIntro, showIntro, resetIntro } from './intro.js?v=0.5.0';
+import { exportBackup, importBackup } from './backup.js?v=0.5.0';
+import { searchMovies, getMovieDetails, posterSrc } from './tmdb.js?v=0.5.0';
+import { cleanGenres } from './genres.js?v=0.5.0';
 
 // ---------- 小工具 ----------
 const $ = id => document.getElementById(id);
@@ -23,6 +23,8 @@ const ALL = 'all';                       // 年份選單「全部」的值
 let year = String(new Date().getFullYear()); // 目前選的年份（文字 '2026'，或 ALL）；每次打開預設今年
 let movies = [];                         // 所有電影紀錄（已映）
 let watchlist = [];                      // 待映片單
+const UNLOCK_AT = 12;                    // 累積幾部已映電影後解鎖「高分放大」
+let wallLayout = 'stagger';              // 海報排列：'stagger' 高低錯落 或 'top' 高分放大
 let wallMode = 'seen';                   // 海報牆目前顯示 'seen' 已映 或 'want' 待映
 const posterURLs = new Map();            // 電影 id → 海報的暫時網址（object URL）
 let editId = null;                       // 正在編輯哪一筆；null 代表新增
@@ -97,13 +99,79 @@ function setWallMode(mode) {
 }
 document.querySelectorAll('#wallseg button').forEach(b => b.addEventListener('click', () => { setWallMode(b.dataset.wall); render(); }));
 
-// 已映：依選擇的年份顯示
-function renderWall(list, avg, best, emptyText, switchTip) {
+// ---------- 海報排列：高低錯落與高分放大 ----------
+// 這兩個設定只是畫面偏好，存 localStorage 就好，不放進電影資料庫。
+// 讀寫失敗（例如瀏覽器禁止儲存）時照常使用，只是下次打開不會記得。
+const LAYOUT_KEY = 'sanchang.wallLayout', UNLOCK_KEY = 'sanchang.topUnlocked';
+const readPref = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const savePref = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+
+let notified = readPref(UNLOCK_KEY) === '1'; // 已經跳過恭喜通知
+// 通知過就永遠算解鎖，之後刪掉幾筆紀錄也不會被收回
+const isUnlocked = () => notified || movies.length >= UNLOCK_AT;
+if (notified && readPref(LAYOUT_KEY) === 'top') wallLayout = 'top';
+
+function setLayout(layout) {
+  wallLayout = layout;
+  savePref(LAYOUT_KEY, layout);
+  render();
+}
+document.querySelectorAll('#layseg button').forEach(b => b.addEventListener('click', () => setLayout(b.dataset.layout)));
+
+// 要突顯幾部：最多 3 部，但不超過目前畫面的四分之一（至少 1 部）。
+// 例如剛跨年只有 4 部時只突顯 1 部，不會整面都是主打片
+const featCount = n => Math.max(1, Math.min(3, Math.floor(n / 4)));
+
+// 空間夠不夠把海報放大成四格：至少要四欄，而且畫面夠高（手機橫放時不放大）
+const canEnlarge = cols => cols >= 4 && innerHeight >= 600;
+
+// 依實際欄數決定排列。欄數會隨螢幕寬度改變，CSS 沒辦法直接選「第幾欄」，所以由這裡計算
+function layoutWall() {
+  const wall = $('wall');
+  if (!wall.clientWidth) return; // 海報牆分頁沒打開時量不到，等打開後 ResizeObserver 會再呼叫
+  const tracks = getComputedStyle(wall).gridTemplateColumns.split(' ');
+  const cols = tracks.length, enlarge = canEnlarge(cols);
+  const seen = wallMode === 'seen', top = seen && wallLayout === 'top';
+  const big = top && enlarge;
+  wall.classList.toggle('big', big);
+  wall.classList.toggle('gold', top && !enlarge);
+  // 高低錯落用在：預設排列，以及手機的「高分金邊」。待映維持整齊的格狀
+  const posters = wall.querySelectorAll('.post');
+  const stagger = seen && !big && posters.length > 1;
+  wall.classList.toggle('stagger', stagger);
+  wall.style.setProperty('--drop', (parseFloat(tracks[0]) * 0.75).toFixed(1) + 'px'); // 海報高 = 寬 × 1.5，再取一半
+  posters.forEach((p, i) => p.classList.toggle('down', stagger && i % cols % 2 === 1));
+  // 手機不會放大，按鈕名稱也跟著改，避免使用者以為壞掉
+  document.querySelector('#layseg [data-layout=top]').textContent = enlarge ? '高分放大' : '高分金邊';
+}
+new ResizeObserver(layoutWall).observe($('wall'));
+
+// 滿 12 部時跳出一次恭喜通知。只在看著「已映」海報牆時出現，
+// 不會打斷填表單，也不會蓋在開場說明或倒數過場上；條件不符就等下次回到海報牆再檢查
+const udlg = $('udlg');
+function checkUnlock() {
+  if (notified || movies.length < UNLOCK_AT || wallMode !== 'seen') return;
+  if (!$('v-wall').classList.contains('on') || !$('intro').hidden || !$('proj').hidden) return;
+  if (document.querySelector('dialog[open]')) return;
+  notified = true;
+  savePref(UNLOCK_KEY, '1');
+  const enlarge = canEnlarge(getComputedStyle($('wall')).gridTemplateColumns.split(' ').length);
+  $('utext').textContent = `你已經留下 ${movies.length} 場電影。現在可以讓分數最高的幾部${enlarge ? '放大' : '加上金邊'}，成為牆上的主打片。`;
+  udlg.showModal();
+}
+$('utry').addEventListener('click', () => { udlg.close(); setLayout('top'); });
+$('ulater').addEventListener('click', () => udlg.close());
+addEventListener('intro-done', checkUnlock);
+
+// 已映：依選擇的年份顯示，feat 是要突顯的電影 id
+function renderWall(list, avg, best, feat, emptyText, switchTip) {
   $('stats').innerHTML = list.length
     ? `<div><b>${list.length}</b>部電影</div><div><b>${fmt(avg)}</b>平均評分</div><div><b>${esc(best.title)}</b>最高分</div>` : '';
   $('wall').innerHTML = list.length ? list.map(m => {
-    const u = posterURL(m);
-    return `<button class="post" data-id="${esc(m.id)}" aria-label="${esc(m.title)}">
+    const isFeat = feat.has(m.id);
+    // 放大的海報改用比較大的 TMDB 圖，才不會模糊
+    const u = isFeat && !posterURLs.has(m.id) ? posterSrc(m.posterPath, 'w500') : posterURL(m);
+    return `<button class="post${isFeat ? ' feat' : ''}" data-id="${esc(m.id)}" aria-label="${esc(m.title)}">
       ${u ? `<img src="${u}" alt="" loading="lazy">` : `<span class="ph" style="${placeholderStyle(m)}">${esc(m.title)}</span>`}
       <span class="badge">${fmt(m.rating)}</span><span class="cap">${esc(m.title)}</span></button>`;
   }).join('') : `<div class="empty" style="grid-column:1/-1">${emptyText}<br>${switchTip}寫下第一部電影，海報就會出現在這裡。<br><button class="btn" data-go="add">新增心得</button></div>`;
@@ -128,12 +196,19 @@ function render() {
   const emptyText = year === ALL ? '還沒有紀錄。' : `${year} 年還沒有紀錄。`;
   const switchTip = movies.length ? '之前的紀錄都還在，可以從上方切換年份。<br>' : '';
   const list = movies.filter(inYear)
-    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    // 觀看日期由新到舊；同一天看的，後新增的排前面
+    .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.created || 0) - (a.created || 0));
   const avg = list.length ? list.reduce((s, m) => s + (+m.rating || 0), 0) / list.length : 0;
-  const best = [...list].sort((a, b) => b.rating - a.rating)[0];
+  // 依評分排序，同分時最近看的優先。海報牆的主打片和排行頁共用，兩邊名次才會一致
+  const ranked = [...list].sort((a, b) => b.rating - a.rating || (b.date || '').localeCompare(a.date || ''));
+  const feat = new Set(wallLayout === 'top' ? ranked.slice(0, featCount(list.length)).map(m => m.id) : []);
 
   // 海報牆：待映不分年份，所以由 renderWant 另外處理
-  if (wallMode === 'want') renderWant(); else renderWall(list, avg, best, emptyText, switchTip);
+  if (wallMode === 'want') renderWant(); else renderWall(list, avg, ranked[0], feat, emptyText, switchTip);
+  // 排列切換：解鎖後、而且畫面上有已映電影時才出現
+  $('layseg').hidden = !(isUnlocked() && wallMode === 'seen' && list.length);
+  document.querySelectorAll('#layseg button').forEach(b => b.setAttribute('aria-selected', b.dataset.layout === wallLayout));
+  layoutWall();
 
   // 觀影日誌
   $('log').innerHTML = list.length ? list.map(m => `<div class="item">${thumb(m)}<div class="tx">
@@ -144,7 +219,6 @@ function render() {
     </div><button data-edit="${esc(m.id)}">編輯</button></div>`).join('') : `<p style="color:var(--dim)">${emptyText}</p>`;
 
   // 排名
-  const ranked = [...list].sort((a, b) => b.rating - a.rating || (b.date || '').localeCompare(a.date || ''));
   $('rank').innerHTML = ranked.length ? ranked.map((m, i) => `<button class="rr" data-id="${esc(m.id)}">
       <span class="n">${i + 1}</span>${thumb(m)}
       <span><span style="font-weight:700">${esc(m.title)}</span><span class="d"> · ${esc(m.date)}</span>
@@ -152,6 +226,7 @@ function render() {
       <span class="sc">${fmt(m.rating)}</span></button>`).join('') : `<div class="empty">${year === ALL ? '' : year + ' 年'}還沒有可以排名的電影。</div>`;
 
   renderRecap(list, avg);
+  checkUnlock();
 }
 
 function renderRecap(list, avg) {
@@ -212,6 +287,7 @@ function show(v) {
   if (v === 'set') $('setmsg').textContent = '';
   if (location.hash !== '#' + v) history.replaceState(null, '', '#' + v);
   window.scrollTo(0, 0);
+  checkUnlock();
 }
 function setFabMenu(open) {
   $('fabmenu').hidden = !open;
