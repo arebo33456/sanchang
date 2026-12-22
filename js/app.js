@@ -1,9 +1,9 @@
 // app.js — 主程式：畫面切換、表單、海報牆、排行與回顧、設定
 
-import * as db from './db.js?v=0.2.0';
-import { initIntro, showIntro, resetIntro } from './intro.js?v=0.2.0';
-import { exportBackup, importBackup } from './backup.js?v=0.2.0';
-import { searchMovies, getMovieDetails, posterSrc } from './tmdb.js?v=0.2.0';
+import * as db from './db.js?v=0.3.0';
+import { initIntro, showIntro, resetIntro } from './intro.js?v=0.3.0';
+import { exportBackup, importBackup } from './backup.js?v=0.3.0';
+import { searchMovies, getMovieDetails, posterSrc } from './tmdb.js?v=0.3.0';
 
 // ---------- 小工具 ----------
 const $ = id => document.getElementById(id);
@@ -17,7 +17,8 @@ const splitGenres = s => [...new Set(String(s || '').split(/[、,，/／\s]+/).m
 const genresOf = m => (Array.isArray(m.genres) ? m.genres : []);
 
 // ---------- 狀態 ----------
-const year = new Date().getFullYear(); // 目前固定顯示今年
+const ALL = 'all';                       // 年份選單「全部」的值
+let year = String(new Date().getFullYear()); // 目前選的年份（文字 '2026'，或 ALL）；每次打開預設今年
 let movies = [];                         // 所有電影紀錄
 const posterURLs = new Map();            // 電影 id → 海報的暫時網址（object URL）
 let editId = null;                       // 正在編輯哪一筆；null 代表新增
@@ -52,9 +53,40 @@ async function loadAll() {
   }
 }
 
+// ---------- 年份切換 ----------
+// 從觀看日期取出年份；日期空白或格式不對時回傳空字串（這種紀錄只會出現在「全部」）
+const yearOf = m => (/^\d{4}-/.test(m.date || '') ? m.date.slice(0, 4) : '');
+const inYear = m => year === ALL || yearOf(m) === year;
+const yearLabel = y => (y === ALL ? '全部' : y + ' 年');
+
+// 更新畫面上三個年份選單。它們共用同一個 year 變數，所以換頁時數字不會對不上
+function renderYears() {
+  const now = String(new Date().getFullYear());
+  // 有紀錄的年份加上今年，去掉重複後由新到舊排
+  const years = [...new Set([now, ...movies.map(yearOf).filter(Boolean)])].sort().reverse();
+  // 有日期不明的紀錄時也要能選「全部」，否則那些紀錄永遠看不到
+  const options = years.length > 1 || movies.some(m => !yearOf(m)) ? [...years, ALL] : years;
+  // 選到的年份已經沒有紀錄（例如刪掉最後一筆）就回到今年
+  if (!options.includes(year)) year = now;
+  document.querySelectorAll('.yr').forEach(box => {
+    const text = box.querySelector('b'), select = box.querySelector('select');
+    // 只有一個年份時顯示純文字，沒有箭頭
+    text.hidden = options.length > 1;
+    select.hidden = options.length === 1;
+    text.textContent = yearLabel(year);
+    select.innerHTML = options.map(y => `<option value="${y}">${yearLabel(y)}</option>`).join('');
+    select.value = year;
+  });
+}
+document.querySelectorAll('.yr select').forEach(s => s.addEventListener('change', () => { year = s.value; render(); }));
+
 // ---------- 畫面 ----------
 function render() {
-  const list = movies.filter(m => (m.date || '').startsWith(String(year)))
+  renderYears();
+  // 沒有紀錄時的文字；別的年份有紀錄，就提醒可以切換（跨年後第一次打開會看到）
+  const emptyText = year === ALL ? '還沒有紀錄。' : `${year} 年還沒有紀錄。`;
+  const switchTip = movies.length ? '之前的紀錄都還在，可以從上方切換年份。<br>' : '';
+  const list = movies.filter(inYear)
     .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const avg = list.length ? list.reduce((s, m) => s + (+m.rating || 0), 0) / list.length : 0;
   const best = [...list].sort((a, b) => b.rating - a.rating)[0];
@@ -67,7 +99,7 @@ function render() {
     return `<button class="post" data-id="${esc(m.id)}" aria-label="${esc(m.title)}">
       ${u ? `<img src="${u}" alt="" loading="lazy">` : `<span class="ph" style="${placeholderStyle(m)}">${esc(m.title)}</span>`}
       <span class="badge">${fmt(m.rating)}</span><span class="cap">${esc(m.title)}</span></button>`;
-  }).join('') : `<div class="empty" style="grid-column:1/-1">${year} 年還沒有紀錄。<br>寫下第一部電影，海報就會出現在這裡。<br><button class="btn" data-go="add">新增心得</button></div>`;
+  }).join('') : `<div class="empty" style="grid-column:1/-1">${emptyText}<br>${switchTip}寫下第一部電影，海報就會出現在這裡。<br><button class="btn" data-go="add">新增心得</button></div>`;
 
   // 觀影日誌
   $('log').innerHTML = list.length ? list.map(m => `<div class="item">${thumb(m)}<div class="tx">
@@ -75,7 +107,7 @@ function render() {
       <div class="m">${esc(m.date)} · ${fmt(m.rating)} 分${m.director ? ' · ' + esc(m.director) : ''}</div>
       ${genresOf(m).length ? `<div class="chips">${genresOf(m).map(g => `<span>${esc(g)}</span>`).join('')}</div>` : ''}
       ${m.review ? `<div class="r">${esc(m.review)}</div>` : ''}
-    </div><button data-edit="${esc(m.id)}">編輯</button></div>`).join('') : `<p style="color:var(--dim)">還沒有紀錄。</p>`;
+    </div><button data-edit="${esc(m.id)}">編輯</button></div>`).join('') : `<p style="color:var(--dim)">${emptyText}</p>`;
 
   // 排名
   const ranked = [...list].sort((a, b) => b.rating - a.rating || (b.date || '').localeCompare(a.date || ''));
@@ -83,13 +115,13 @@ function render() {
       <span class="n">${i + 1}</span>${thumb(m)}
       <span><span style="font-weight:700">${esc(m.title)}</span><span class="d"> · ${esc(m.date)}</span>
       <span class="bar"><i style="width:${(m.rating / 10 * 100).toFixed(0)}%"></i></span></span>
-      <span class="sc">${fmt(m.rating)}</span></button>`).join('') : `<div class="empty">${year} 年還沒有可以排名的電影。</div>`;
+      <span class="sc">${fmt(m.rating)}</span></button>`).join('') : `<div class="empty">${year === ALL ? '' : year + ' 年'}還沒有可以排名的電影。</div>`;
 
   renderRecap(list, avg);
 }
 
 function renderRecap(list, avg) {
-  $('rvh').textContent = `${year} 年度回顧`;
+  $('rvh').textContent = year === ALL ? '歷年回顧' : `${year} 年度回顧`;
 
   // 題材統計：每個類型看了幾部、平均幾分
   const g = {};
@@ -102,16 +134,38 @@ function renderRecap(list, avg) {
       + (untagged ? `<p class="hint" style="margin-top:10px">還有 ${untagged} 部沒有填類型，可以到「瀏覽紀錄」編輯補上。</p>` : '')
     : `<p class="hint">還沒有類型資料。新增紀錄時填上類型（例如：科幻、冒險），這裡就會出現統計。</p>`;
 
-  // 每月觀影數量
-  const months = Array(12).fill(0);
-  list.forEach(m => { const k = +(m.date || '').slice(5, 7); if (k) months[k - 1]++; });
-  const mm = Math.max(1, ...months);
-  $('months').innerHTML = months.map((c, i) => `<div><em>${c || ''}</em><b style="height:${(c / mm * 100).toFixed(0)}%"></b>${i + 1}</div>`).join('');
-  const peak = months.indexOf(Math.max(...months));
-  $('mohint').textContent = list.length ? `看最多的是 ${peak + 1} 月，共 ${months[peak]} 部。` : '還沒有紀錄。';
+  if (year === ALL) renderByYear(list); else renderByMonth(list);
 
   $('rvstats').innerHTML = list.length
     ? `<div><b>${list.length}</b>部電影</div><div><b>${fmt(avg)}</b>平均評分</div><div><b>${sorted[0] ? esc(sorted[0][0]) : '—'}</b>最愛題材</div>` : '';
+}
+
+// 長條高度：先扣掉上方數字和下方標籤佔的 40px，再按比例算，高低差才會正確
+const barHeight = ratio => `height:calc((100% - 40px) * ${ratio.toFixed(3)})`;
+
+// 每月觀影數量（選單一年份時）
+function renderByMonth(list) {
+  $('moh').textContent = '每月觀影';
+  $('months').classList.remove('years');
+  const months = Array(12).fill(0);
+  list.forEach(m => { const k = +(m.date || '').slice(5, 7); if (k) months[k - 1]++; });
+  const mm = Math.max(1, ...months);
+  $('months').innerHTML = months.map((c, i) => `<div><em>${c || ''}</em><b style="${barHeight(c / mm)}"></b>${i + 1}</div>`).join('');
+  const peak = months.indexOf(Math.max(...months));
+  $('mohint').textContent = list.length ? `看最多的是 ${peak + 1} 月，共 ${months[peak]} 部。` : '還沒有紀錄。';
+}
+
+// 每年觀影數量（選「全部」時）。把不同年的同一個月加在一起沒有意義，所以改成一年一根
+function renderByYear(list) {
+  $('moh').textContent = '每年觀影';
+  $('months').classList.add('years');
+  const count = {};
+  list.forEach(m => { const y = yearOf(m); if (y) count[y] = (count[y] || 0) + 1; });
+  const rows = Object.entries(count).sort((a, b) => a[0].localeCompare(b[0])); // 由舊到新
+  const max = Math.max(1, ...rows.map(r => r[1]));
+  $('months').innerHTML = rows.map(([y, c]) => `<div><em>${c}</em><b style="${barHeight(c / max)}"></b>${y}</div>`).join('');
+  const peak = rows.find(r => r[1] === max);
+  $('mohint').textContent = peak ? `看最多的是 ${peak[0]} 年，共 ${peak[1]} 部。` : '還沒有紀錄。';
 }
 
 // ---------- 分頁切換（網址 #wall、#stats… 會跟著變，重新整理也會停在同一頁）----------
@@ -240,6 +294,8 @@ $('form').addEventListener('submit', async e => {
     await db.putMovie(movie);
     const wasEdit = !!editId;
     await loadAll();
+    // 存的是別的年份時，跟著切過去，才看得到剛存的那部
+    if (!inYear(movie)) year = yearOf(movie);
     render();
     resetForm();
     $('msg').textContent = wasEdit ? '已更新' : '已儲存，海報已放上牆';
@@ -368,6 +424,7 @@ $('reintro').addEventListener('click', () => { resetIntro(); showIntro(); });
 // ---------- 啟動 ----------
 async function start() {
   initIntro();
+  renderYears(); // 資料還沒讀完前先顯示今年
   resetForm();
   const h = location.hash.slice(1);
   if (VIEWS.includes(h)) show(h);

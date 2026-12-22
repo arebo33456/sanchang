@@ -3,7 +3,7 @@
 // 海報會轉成 data URL（一串文字）放進每筆紀錄的 posterData 欄位，
 // 所以一個 .json 檔就包含全部資料。
 
-import { getAllMovies, getPoster, putMovie, putPoster } from './db.js?v=0.2.0';
+import { getAllMovies, getPoster, putMovie, putPoster } from './db.js?v=0.3.0';
 
 const pad = n => String(n).padStart(2, '0');
 

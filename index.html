@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=0.2.0">
+<link rel="stylesheet" href="css/style.css?v=0.3.0">
 </head>
 <body>
 
@@ -26,7 +26,7 @@
     <h1>散場以後</h1>
     <p class="tag">燈亮之後，把那部電影留下來。</p>
     <ul>
-      <li><i>1</i><div><b>寫下每一場</b><span>記錄觀看日期、評分和心得，上傳海報。</span></div></li>
+      <li><i>1</i><div><b>寫下每一場</b><span>搜尋片名，海報會自動帶入，再寫下評分和心得。</span></div></li>
       <li><i>2</i><div><b>一整年的海報牆</b><span>看過的電影會排成一面海報牆，還能依你的評分排出年度排行。</span></div></li>
       <li><i>3</i><div><b>年底回顧</b><span>看看今年最常看哪種題材、哪個月看得最多。</span></div></li>
     </ul>
@@ -50,7 +50,7 @@
 
 <!-- ===== 海報牆 ===== -->
 <section id="v-wall" class="view on" aria-label="海報牆">
-  <div class="hero"><h1>散場以後</h1><p id="sub">今年看過的電影</p><p id="note"></p></div>
+  <div class="hero"><h1>散場以後</h1><p id="sub"><span class="yr"><b hidden></b><select aria-label="選擇年份" hidden></select></span></p><p id="note"></p></div>
   <div class="stats" id="stats"></div>
   <div class="wall" id="wall"></div>
 </section>
@@ -64,6 +64,7 @@
       <label class="f">作品名稱
         <span class="tline"><input type="text" id="fname" required maxlength="80" placeholder="輸入片名後按搜尋"><button type="button" class="btn ai" id="tsearch">搜尋</button></span>
       </label>
+      <p class="fhint">選好電影後，海報和資料會自動帶入，不用自己上傳。</p>
       <div id="tmsg" role="status"></div>
       <div class="tres" id="tres"></div>
       <div class="row">
@@ -78,8 +79,11 @@
         <div class="rate"><input type="range" id="frate" min="0.5" max="10" step="0.5" value="7" aria-label="評分"><output id="rout">7.0</output></div>
       </div>
       <label class="f">心得感想<textarea id="frev" maxlength="4000" placeholder="散場以後，你還記得什麼？"></textarea></label>
-      <div class="f"><span>海報</span>
-        <div class="pup"><div class="prev" id="prev"></div><input type="file" id="ffile" accept="image/*" aria-label="上傳海報"></div>
+      <div class="f"><span>自訂海報（選填）</span>
+        <div class="pup"><div class="prev" id="prev"></div>
+          <div class="ptx"><p id="phint">用片名搜尋並選好電影，就會自動帶入海報和資料。想換成自己的圖再上傳。</p>
+          <input type="file" id="ffile" accept="image/*" aria-label="上傳自訂海報（選填）" aria-describedby="phint"></div>
+        </div>
       </div>
       <div id="msg" role="status"></div>
       <div class="acts">
@@ -93,14 +97,17 @@
 <!-- ===== 瀏覽紀錄 ===== -->
 <section id="v-log" class="view" aria-label="瀏覽紀錄">
   <div class="rec">
-    <div class="vh"><button class="back" data-go="wall">← 返回</button><h2>觀影日誌</h2></div>
+    <div class="vh"><button class="back" data-go="wall">← 返回</button><h2>觀影日誌</h2><span class="yr"><b hidden></b><select aria-label="選擇年份" hidden></select></span></div>
     <div id="log"></div>
   </div>
 </section>
 
 <!-- ===== 排行與回顧 ===== -->
 <section id="v-stats" class="view" aria-label="排行與回顧">
-  <div class="seg" role="tablist"><button data-p="rank" aria-selected="true">排名</button><button data-p="recap" aria-selected="false">回顧</button></div>
+  <div class="shead">
+    <div class="seg" role="tablist"><button data-p="rank" aria-selected="true">排名</button><button data-p="recap" aria-selected="false">回顧</button></div>
+    <span class="yr"><b hidden></b><select aria-label="選擇年份" hidden></select></span>
+  </div>
   <div id="p-rank">
     <h2 style="font-size:26px;margin-bottom:14px">我的評分排行</h2>
     <div class="rk" id="rank"></div>
@@ -115,13 +122,13 @@
         <div id="genres"></div>
       </div>
       <div class="panel">
-        <h3>每月觀影</h3>
+        <h3 id="moh">每月觀影</h3>
         <p class="hint" id="mohint"></p>
         <div class="mo" id="months"></div>
       </div>
       <div class="panel top">
         <h3>AI 年度觀影回顧</h3>
-        <p class="soon">即將推出：串接 AI 後，會根據你今年所有的評分和心得，寫一篇屬於你的年度回顧。</p>
+        <p class="soon">即將推出：串接 AI 後，會根據你一整年的評分和心得，寫一篇屬於你的年度回顧。</p>
       </div>
     </div>
   </div>
@@ -150,7 +157,7 @@
     <footer class="about">
       <div class="ab-head">
         <svg viewBox="0 0 96 60" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true"><path d="M6 6H90V22a8 8 0 0 0 0 16V54H6V38a8 8 0 0 0 0-16Z"/><path d="M68 10V50" stroke-dasharray="3 4"/><path d="M36 17l3.5 7.2 7.9 1.1-5.7 5.6 1.3 7.9-7-3.7-7 3.7 1.3-7.9-5.7-5.6 7.9-1.1Z" fill="currentColor" stroke="none"/></svg>
-        <div><b>散場以後</b><span>個人觀影紀錄 · 非商業用途</span></div><span class="ver">v0.2.0</span>
+        <div><b>散場以後</b><span>個人觀影紀錄 · 非商業用途</span></div><span class="ver">v0.3.0</span>
       </div>
       <dl>
         <div><dt>資料來源</dt><dd>搜尋到的片名、海報、上映年份、導演與類型來自 TMDB（The Movie Database）；評分與心得由使用者自行輸入。</dd></div>
@@ -201,6 +208,6 @@
   </div>
 </dialog>
 
-<script type="module" src="js/app.js?v=0.2.0"></script>
+<script type="module" src="js/app.js?v=0.3.0"></script>
 </body>
 </html>
