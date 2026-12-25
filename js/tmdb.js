@@ -6,8 +6,8 @@
 //   2. 使用者從結果中選一部電影（寫心得或加入待看）→ 呼叫一次 /movie/{id}
 // 選好之後資料就存進自己的紀錄，之後看海報牆不會再呼叫 API。
 
-import { WORKER_URL } from './config.js?v=0.6.1';
-import { cleanGenres } from './genres.js?v=0.6.1';
+import { WORKER_URL } from './config.js?v=0.7.0';
+import { cleanGenres } from './genres.js?v=0.7.0';
 
 const IMAGE_BASE = 'https://image.tmdb.org/t/p/';
 
