@@ -258,6 +258,18 @@ dialog::backdrop{background:#000d}
 .set section{border-top:1px solid var(--line);padding-top:14px}
 .set h4{margin:0 0 4px;font-size:16px}
 .set p{margin:0 0 10px;color:var(--dim);font-size:14px}
+/* 雲端同步 */
+.ck{display:flex;gap:10px;align-items:flex-start;margin:0 0 14px;cursor:pointer}
+.ck input{width:20px;height:20px;margin:3px 0 0;flex:none;accent-color:var(--acc)}
+.ck small{display:block;color:var(--dim);font-size:13px;line-height:1.6}
+#cloud .who{color:var(--ink);font-weight:700;margin-bottom:2px;overflow-wrap:anywhere}
+#cmsg{font-size:14px;color:var(--gold);min-height:1.2em;margin-top:10px}
+/* 詢問視窗（合併、登出、刪除雲端資料、閒置提醒） */
+dialog.askdlg,#idlg{width:min(440px,92vw)}
+.ask{padding:24px 22px 20px;display:grid;gap:10px}
+.ask h3{font-size:22px;line-height:1.35}
+.ask p{margin:0;color:var(--dim);font-size:15px;line-height:1.7}
+.ask .btn{margin-top:4px}
 #setmsg{font-size:14px;color:var(--gold);min-height:1.2em}
 .about{margin-top:28px;padding:22px 20px;border-radius:16px;background:linear-gradient(180deg,var(--bg2),#000);border:1px solid var(--line)}
 .ab-head{display:flex;align-items:center;gap:14px;padding-bottom:16px;border-bottom:1px dashed var(--line);margin-bottom:6px}

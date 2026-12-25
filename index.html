@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@400;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=0.6.1">
+<link rel="stylesheet" href="css/style.css?v=0.7.0">
 </head>
 <body>
 
@@ -94,6 +94,7 @@
       <div class="f"><span>自訂海報（選填）</span>
         <div class="pup"><div class="prev" id="prev"></div>
           <div class="ptx"><p id="phint">用片名搜尋並選好電影，就會自動帶入海報和資料。想換成自己的圖再上傳。</p>
+          <p id="pshared" hidden>使用共用裝置登入時，不能上傳自訂海報，因為圖片不會存到雲端。</p>
           <input type="file" id="ffile" accept="image/*" aria-label="上傳自訂海報（選填）" aria-describedby="phint"></div>
         </div>
       </div>
@@ -171,6 +172,25 @@
 <section id="v-set" class="view" aria-label="設定">
   <div class="set">
     <h2 style="font-size:26px">設定</h2>
+    <!-- 雲端同步：js/config.js 有填 Firebase 設定時才會出現，內容由 js/account.js 控制 -->
+    <section id="cloud" hidden>
+      <h4>雲端同步</h4>
+      <div id="cout">
+        <p>用 Google 登入，手機和電腦就會看到同樣的紀錄。不登入也能照常使用。</p>
+        <label class="ck"><input type="checkbox" id="cshared"><span>這是共用裝置<small>紀錄只會存到你的雲端，不會留在這台裝置。用完請記得登出。</small></span></label>
+        <button class="btn" id="clogin" disabled>使用 Google 帳號登入</button>
+      </div>
+      <div id="cin" hidden>
+        <p class="who" id="cwho"></p>
+        <p id="cinfo"></p>
+        <div class="acts">
+          <button class="btn" id="clink" hidden>繼續設定同步</button>
+          <button class="btn ghost" id="clogout">登出</button>
+          <button class="btn warn" id="cwipe">刪除雲端資料</button>
+        </div>
+      </div>
+      <div id="cmsg" role="status"></div>
+    </section>
     <section>
       <h4>匯出備份</h4>
       <p>把所有紀錄（含海報、心得和待映片單）存成一個 .json 檔，放在自己的電腦或雲端硬碟。</p>
@@ -190,12 +210,13 @@
     <footer class="about">
       <div class="ab-head">
         <svg viewBox="0 0 96 60" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true"><path d="M6 6H90V22a8 8 0 0 0 0 16V54H6V38a8 8 0 0 0 0-16Z"/><path d="M68 10V50" stroke-dasharray="3 4"/><path d="M36 17l3.5 7.2 7.9 1.1-5.7 5.6 1.3 7.9-7-3.7-7 3.7 1.3-7.9-5.7-5.6 7.9-1.1Z" fill="currentColor" stroke="none"/></svg>
-        <div><b>散場以後</b><span>個人觀影紀錄 · 非商業用途</span></div><span class="ver">v0.6.1</span>
+        <div><b>散場以後</b><span>個人觀影紀錄 · 非商業用途</span></div><span class="ver">v0.7.0</span>
       </div>
       <dl>
         <div><dt>資料來源</dt><dd>搜尋到的片名、海報、上映年份、導演與類型來自 TMDB（The Movie Database）；評分與心得由使用者自行輸入。</dd></div>
         <div><dt>海報與著作權</dt><dd>海報來自 TMDB 或由使用者自行上傳，僅供個人紀錄使用。電影名稱、海報與相關圖像的著作權屬於各電影公司及權利人所有。</dd></div>
-        <div><dt>資料儲存</dt><dd>所有紀錄只存在這台裝置的瀏覽器裡，不會上傳到任何伺服器；只有搜尋時輸入的片名會送到 TMDB 查詢。清除瀏覽器資料會一併刪除紀錄，請定期使用上方的「匯出備份」。</dd></div>
+        <div><dt>資料儲存</dt><dd>紀錄存在這台裝置的瀏覽器裡；搜尋時輸入的片名會送到 TMDB 查詢。清除瀏覽器資料會一併刪除紀錄，請定期使用上方的「匯出備份」。</dd></div>
+        <div id="cprivacy" hidden><dt>雲端同步與隱私</dt><dd>沒有登入時，紀錄不會上傳。登入後，觀影紀錄、心得和待映片單會存到 Google 的 Firebase，自訂海報不會上傳。其他使用者看不到你的紀錄；網站管理者負責維護資料庫，技術上可以看到內容。你可以隨時在上方刪除雲端資料。</dd></div>
       </dl>
       <div class="tmdb">
         <a href="https://www.themoviedb.org/" target="_blank" rel="noopener"><img src="icons/tmdb-logo.svg" alt="TMDB" onerror="this.parentElement.hidden=true"></a>
@@ -260,6 +281,16 @@
   </div>
 </dialog>
 
+<!-- ===== 共用裝置閒置提醒 ===== -->
+<dialog id="idlg" aria-labelledby="ititle">
+  <div class="ask">
+    <h3 id="ititle">還在使用嗎？</h3>
+    <p id="itext"></p>
+    <button class="btn" id="istay">繼續使用</button>
+    <button class="btn ghost" id="iout">現在登出</button>
+  </div>
+</dialog>
+
 <!-- ===== 解鎖「高分放大」的恭喜通知（只會出現一次） ===== -->
 <dialog id="udlg" aria-labelledby="utitle">
   <div class="unlock">
@@ -271,6 +302,6 @@
   </div>
 </dialog>
 
-<script type="module" src="js/app.js?v=0.6.1"></script>
+<script type="module" src="js/app.js?v=0.7.0"></script>
 </body>
 </html>

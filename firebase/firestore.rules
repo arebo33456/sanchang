@@ -1,0 +1,61 @@
+// Firestore 安全規則 — 貼到 Firebase 後台的「規則」分頁後按「發布」
+// 這裡是伺服器端的最後一道防線：就算有人繞過網站直接連資料庫，也只能碰自己的資料。
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 有登入，而且網址裡的 uid 就是自己
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    // 文字欄位：一定要是文字，而且不能超過長度
+    function text(data, field, max) {
+      return data[field] is string && data[field].size() <= max;
+    }
+
+    // 已映和待映共用的欄位
+    function validInfo(d) {
+      return text(d, 'title', 80) && d.title.size() > 0
+        && text(d, 'releaseYear', 4)
+        && text(d, 'director', 80)
+        && text(d, 'posterPath', 130)
+        && d.genres is list && d.genres.size() <= 6
+        && (d.tmdbId == null || d.tmdbId is number)
+        && d.created is number;
+    }
+
+    function validItem(d) {
+      return d.updated is number
+        && d.syncedAt == request.time   // 同步時間只能由伺服器填，不能自己假造
+        && (
+          // 刪除標記：不留任何電影或心得內容
+          (d.kind == 'deleted' && d.keys().hasOnly(['kind', 'updated', 'syncedAt']))
+          || (d.kind == 'want' && validInfo(d)
+            && d.keys().hasOnly(['kind', 'title', 'releaseYear', 'director', 'genres', 'tmdbId',
+              'posterPath', 'created', 'updated', 'syncedAt']))
+          || (d.kind == 'seen' && validInfo(d)
+            && text(d, 'date', 10) && text(d, 'review', 4000)
+            && d.rating is number && d.rating >= 0.5 && d.rating <= 10
+            && d.keys().hasOnly(['kind', 'title', 'releaseYear', 'director', 'genres', 'tmdbId',
+              'posterPath', 'created', 'updated', 'syncedAt', 'date', 'rating', 'review']))
+        );
+    }
+
+    // users/{uid}：只記一個代號，按「刪除雲端資料」時會更換，其他裝置就知道要停止同步
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['epoch'])
+        && text(request.resource.data, 'epoch', 64);
+    }
+
+    // users/{uid}/items/{id}：每部電影一筆
+    match /users/{uid}/items/{id} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid) && id.size() <= 200 && validItem(request.resource.data);
+    }
+
+    // 其他路徑沒有寫規則，預設一律拒絕
+  }
+}

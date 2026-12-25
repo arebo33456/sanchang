@@ -1,12 +1,14 @@
 // app.js — 主程式：畫面切換、表單、海報牆、排行與回顧、設定
 
-import * as db from './db.js?v=0.6.1';
-import { initIntro, showIntro, resetIntro } from './intro.js?v=0.6.1';
-import { exportBackup, importBackup } from './backup.js?v=0.6.1';
-import { searchMovies, getMovieDetails, posterSrc } from './tmdb.js?v=0.6.1';
-import { cleanGenres } from './genres.js?v=0.6.1';
-import { storageName, markTestSite } from './env.js?v=0.6.1';
-import { planBig } from './layout.js?v=0.6.1';
+import * as db from './db.js?v=0.7.0';
+import { initIntro, showIntro, resetIntro } from './intro.js?v=0.7.0';
+import { exportBackup, importBackup } from './backup.js?v=0.7.0';
+import { searchMovies, getMovieDetails, posterSrc } from './tmdb.js?v=0.7.0';
+import { cleanGenres } from './genres.js?v=0.7.0';
+import { splitGenres } from './clean.js?v=0.7.0';
+import { initAccount, openSettings } from './account.js?v=0.7.0';
+import { storageName, markTestSite } from './env.js?v=0.7.0';
+import { planBig } from './layout.js?v=0.7.0';
 
 // ---------- 小工具 ----------
 const $ = id => document.getElementById(id);
@@ -16,7 +18,6 @@ const pad = n => String(n).padStart(2, '0');
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const fmt = n => Number(n || 0).toFixed(1);
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
-const splitGenres = s => cleanGenres(String(s || '').split(/[、,，/／\s]+/).map(x => x.trim()).filter(Boolean)).slice(0, 6);
 // 所有畫面都從這裡拿類型，所以以前存下來的簡體類型也會顯示成繁體、一起統計
 const genresOf = m => cleanGenres(m.genres);
 
@@ -30,6 +31,7 @@ const UNLOCK_AT = 12;                    // 累積幾部已映電影後解鎖「
 let wallLayout = 'stagger';              // 海報排列：'stagger' 高低錯落 或 'top' 高分放大
 let wallMode = 'seen';                   // 海報牆目前顯示 'seen' 已映 或 'want' 待映
 const posterURLs = new Map();            // 電影 id → 海報的暫時網址（object URL）
+let editing = null;                      // 正在編輯的那筆原本的內容
 let editId = null;                       // 正在編輯哪一筆；null 代表新增
 let openId = null;                       // 詳細資料視窗開著的是哪一筆
 let pendingFile = null;                  // 使用者剛選、還沒存的海報檔
@@ -53,16 +55,28 @@ function thumb(m) {
 }
 
 // ---------- 載入資料 ----------
+// 先全部讀好再一次換掉。雲端同步可能在任何時候觸發重新載入，
+// 如果邊讀邊改，兩次載入交錯時畫面會缺海報；latest 用來丟掉比較舊的那次結果
+let latest = 0;
 async function loadAll() {
-  movies = await db.getAllMovies();
-  watchlist = await db.getWatchlist();
+  const me = ++latest;
+  const [m, w] = [await db.getAllMovies(), await db.getWatchlist()];
+  const blobs = new Map();
+  for (const x of m) {
+    const blob = x.hasPoster && await db.getPoster(x.id);
+    if (blob) blobs.set(x.id, blob);
+  }
+  if (me !== latest) return;
+  movies = m;
+  watchlist = w;
   for (const url of posterURLs.values()) URL.revokeObjectURL(url);
   posterURLs.clear();
-  for (const m of movies) {
-    if (!m.hasPoster) continue;
-    const blob = await db.getPoster(m.id);
-    if (blob) posterURLs.set(m.id, URL.createObjectURL(blob));
-  }
+  for (const [id, blob] of blobs) posterURLs.set(id, URL.createObjectURL(blob));
+}
+// 資料在背景改變（雲端同步、別的分頁）時重新載入畫面。正在填的表單不會被動到
+async function reload() {
+  await loadAll();
+  render();
 }
 
 // ---------- 年份切換 ----------
@@ -372,13 +386,14 @@ function renderByYear(list) {
 const VIEWS = ['wall', 'stats', 'set', 'add', 'want', 'log'];
 const currentView = () => document.querySelector('.view.on').id.slice(2);
 function show(v) {
+  if (v === 'add' && currentView() !== 'add') formBase = formText(); // 記下剛打開時的內容，用來判斷有沒有改過
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
   // 排行與回顧是從海報牆進去的，所以底部仍然亮「海報牆」，使用者才知道自己在哪
   const tab = v === 'stats' ? 'wall' : v;
   document.querySelectorAll('nav.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.v === tab));
   setFabMenu(false);
   $('fab').hidden = v === 'add' || v === 'want'; // 填表和搜尋時隱藏「＋」，避免蓋住表單
-  if (v === 'set') $('setmsg').textContent = '';
+  if (v === 'set') { $('setmsg').textContent = ''; openSettings(); }
   if (location.hash !== '#' + v) history.replaceState(null, '', '#' + v);
   window.scrollTo(0, 0);
   checkUnlock();
@@ -429,8 +444,15 @@ $('ffile').addEventListener('change', e => {
   $('prev').style.backgroundImage = f ? `url('${URL.createObjectURL(f)}')` : '';
 });
 
+// 表單有沒有還沒儲存的內容：和剛打開時比較
+let formBase = '';
+const formText = () => JSON.stringify(['fname', 'fdate', 'fyear', 'fdir', 'fgen', 'frate', 'frev'].map(id => $(id).value));
+const formDirty = () => currentView() === 'add' && (!!pendingFile || formText() !== formBase);
+
 function resetForm() {
-  editId = null; pendingFile = null; picked = null; formBack = 'wall';
+  // 共用裝置不存圖片，所以不開放上傳
+  $('ffile').hidden = db.isShared(); $('pshared').hidden = !db.isShared();
+  editId = null; editing = null; pendingFile = null; picked = null; formBack = 'wall';
   $('form').reset();
   $('tres').innerHTML = ''; $('tmsg').textContent = '';
   $('fdate').value = today();
@@ -449,7 +471,7 @@ function startEdit(id) {
   const m = movies.find(x => x.id === id);
   if (!m) return;
   resetForm();
-  editId = id;
+  editId = id; editing = m;
   formBack = currentView(); // 從哪一頁按編輯，存好或取消後就回到哪一頁
   $('fname').value = m.title;
   $('fdate').value = m.date;
@@ -499,7 +521,8 @@ $('form').addEventListener('submit', async e => {
   e.preventDefault();
   const title = $('fname').value.trim();
   if (!title) { $('msg').textContent = '請填寫作品名稱'; return; }
-  const old = editId ? movies.find(x => x.id === editId) : null;
+  // 編輯途中這筆可能剛好在別的裝置被刪除，就用打開表單時的內容，儲存後會重新出現
+  const old = editId ? movies.find(x => x.id === editId) || editing : null;
   // 新增的電影如果在待映片單裡，就視為看完了，儲存後移到已映。
   // 用 TMDB 編號比對：中途改選別部電影時，原本那部會留在待映。
   const want = !old && picked ? watchlist.find(w => w.tmdbId === picked.id) : null;
@@ -518,7 +541,7 @@ $('form').addEventListener('submit', async e => {
     // 選了 TMDB 的電影就改用 TMDB 海報；之後再上傳圖片則以上傳的為準
     hasPoster: picked ? false : (old ? !!old.hasPoster : false),
     created: old ? old.created : Date.now(),
-    updated: Date.now(),
+    updated: db.nextTime(old || want), // 一定比原本的新，同步時才不會被當成舊的
   };
   $('save').disabled = true;
   $('msg').textContent = '儲存中…';
@@ -530,6 +553,8 @@ $('form').addEventListener('submit', async e => {
       await db.deletePoster(movie.id);
     }
     if (want) await db.moveToSeen(movie, want.id); else await db.putMovie(movie);
+    formBase = formText(); // 已經存好，不再算未儲存
+    pendingFile = null;
     const wasEdit = !!editId, back = wasEdit ? formBack : 'wall'; // 新增的回海報牆，編輯的回原本那頁
     await loadAll();
     // 存的是別的年份時，跟著切過去，才看得到剛存的那部
@@ -641,7 +666,7 @@ async function addWant(btn) {
     if (!watchlist.some(w => w.tmdbId === d.id)) {
       const item = {
         id: newId(), title: d.title, releaseYear: d.year, director: d.director,
-        genres: d.genres, tmdbId: d.id, posterPath: d.posterPath, created: Date.now(),
+        genres: d.genres, tmdbId: d.id, posterPath: d.posterPath, created: Date.now(), updated: Date.now(),
       };
       await db.putWatch(item);
       watchlist.push(item);
@@ -726,7 +751,6 @@ $('ddel').addEventListener('click', async () => {
   if ($('confirm').hidden) { $('confirm').hidden = false; $('ddel').textContent = '確定刪除'; return; }
   try {
     await db.deleteMovie(openId);
-    await db.deletePoster(openId);
     await loadAll();
     dlg.close();
     render();
@@ -755,7 +779,7 @@ $('imp').addEventListener('change', async e => {
   if (!file) return;
   $('setmsg').textContent = '讀取備份中…';
   try {
-    const n = await importBackup(file, splitGenres, (i, total) => { $('setmsg').textContent = `匯入中… ${i}/${total}`; });
+    const n = await importBackup(file, (i, total) => { $('setmsg').textContent = `匯入中… ${i}/${total}`; });
     await loadAll();
     render();
     $('setmsg').textContent = `已匯入 ${countText(n)}。`;
@@ -772,6 +796,7 @@ $('reintro').addEventListener('click', () => { resetIntro(); showIntro(); });
 // 資料庫升級被別的分頁擋住時的提醒；對方關閉後會自動繼續
 addEventListener('db-blocked', () => { $('note').textContent = '請先關閉其他開著「散場以後」的分頁，這裡就會繼續載入。'; });
 async function start() {
+  initAccount({ reload, formDirty }); // 要在讀資料之前：共用裝置重新整理時，要先決定資料放在哪裡
   markTestSite(); // 只有測試站會顯示「測試版」標籤
   initIntro();
   renderYears(); // 資料還沒讀完前先顯示年份
